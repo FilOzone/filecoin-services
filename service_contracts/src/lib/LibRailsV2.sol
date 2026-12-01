@@ -2,9 +2,11 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
-import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
+import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
+import {Errors} from "../Errors.sol";
 import {CDNPaymentRailsToppedUp} from "./LibRails.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
@@ -17,6 +19,7 @@ import {
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
 library LibRailsV2 {
     using RailIdLibrary for Stream;
+    using RailIdLibrary for StreamState;
 
     // Each rail role gets its own nonce, so rails stay distinct when the payee is the FilBeam beneficiary.
     uint64 internal constant CDN_RAIL_NONCE_FLAG = 1 << 62;
@@ -110,6 +113,59 @@ library LibRailsV2 {
             script = script.setRail(payer, payee, cacheMissNonce).disburse(cacheMissAmountToDisburse);
         }
         payments.executeScript(NONE, script.build());
+    }
+
+    /// @notice Locks more of the payer's FilecoinPayV2 balance on the data set's CDN rails in one script, raising the
+    ///         FilBeam budgets as FilecoinPayV1's lockupFixed top-up does.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param dataSetId The data set the rail nonces derive from
+    /// @param cdnRailId The data set's CDN rail
+    /// @param cacheMissRailId The data set's cache-miss rail
+    /// @param token The rails' currency; address(0) is native FIL
+    /// @param payer The rails' payer, whose FilecoinPayV2 balance funds the top-up
+    /// @param payee The cache-miss rail's recipient, the service provider's payee
+    /// @param filBeamBeneficiaryAddress The CDN rail's recipient
+    /// @param cdnAmountToAdd Amount to lock on the CDN rail
+    /// @param cacheMissAmountToAdd Amount to lock on the cache-miss rail
+    function topUpCDNRails(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        uint256 cdnRailId,
+        uint256 cacheMissRailId,
+        address token,
+        address payer,
+        address payee,
+        address filBeamBeneficiaryAddress,
+        uint256 cdnAmountToAdd,
+        uint256 cacheMissAmountToAdd
+    ) internal {
+        StreamState memory cdnRail = RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(cdnRailId));
+        StreamState memory cacheMissRail =
+            RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(cacheMissRailId));
+        require(cdnRail.exists(), Errors.CDNPaymentAlreadyTerminated(dataSetId));
+        require(cacheMissRail.exists(), Errors.CacheMissPaymentAlreadyTerminated(dataSetId));
+        require(
+            cdnAmountToAdd <= type(uint128).max && cacheMissAmountToAdd <= type(uint128).max
+                && (cdnAmountToAdd != 0 || cacheMissAmountToAdd != 0),
+            Errors.InvalidTopUpAmount(dataSetId)
+        );
+        uint128 cdnLock = uint128(cdnAmountToAdd);
+        uint128 cacheMissLock = uint128(cacheMissAmountToAdd);
+        uint64 cacheMissNonce = uint64(dataSetId);
+        uint64 cdnNonce = CDN_RAIL_NONCE_FLAG | cacheMissNonce;
+
+        ScriptBuilder script = newScript().setToken(token);
+        if (cdnLock > 0) {
+            script = script.setRail(payer, filBeamBeneficiaryAddress, cdnNonce).lock(cdnLock);
+        }
+        if (cacheMissLock > 0) {
+            script = script.setRail(payer, payee, cacheMissNonce).lock(cacheMissLock);
+        }
+        payments.executeScript(NONE, script.build());
+
+        emit CDNPaymentRailsToppedUp(
+            dataSetId, cdnLock, cdnRail.available + cdnLock, cacheMissLock, cacheMissRail.available + cacheMissLock
+        );
     }
 
     /// @notice Derives the id of a rail this contract operates
