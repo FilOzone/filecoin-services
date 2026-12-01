@@ -161,6 +161,7 @@ interface IFilecoinWarmStorageService is IFilecoinServiceMetadata, IPDPProvingSc
     error ProvingPeriodPassed(uint256 dataSetId, uint256 deadline, uint256 nowBlock);
     error RailNotFullySettled(uint256 railId, uint256 settledUpTo, uint256 endEpoch);
     error ServiceContractMustTerminateRail();
+    error SignatureRecoveryFailed();
     error StorageProviderChangesNotSupported();
     error StorageTermsNotEnabled(bytes32 storageTermsId);
     error TooManyMetadataKeys(uint256 maxAllowed, uint256 keysLength);
