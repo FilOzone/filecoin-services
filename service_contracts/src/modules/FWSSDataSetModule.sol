@@ -409,7 +409,8 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
      *      current registry worker, so operators can rotate to a new worker first and pay retarget gas
      *      from that wallet (old worker spends nothing). Recipient is always registry payee. Does not
      *      terminate rails. Leaves the CDN rail unchanged. Reverts when the payer cannot cover lockup
-     *      through the current epoch.
+     *      through the current epoch. A cache-miss rail that is already inactive or settled does not
+     *      block the PDP rail; its id is cleared.
      * @param dataSetId The data set whose rails to retarget
      */
     function retargetDataSetPayee(uint256 dataSetId) external {
