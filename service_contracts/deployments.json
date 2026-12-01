@@ -3,15 +3,15 @@
     "metadata": {
       "commit": "649e23f3329abf6a24d01c30359958ee7d0e0948",
       "deployed_at": "2026-10-22T13:38:10Z",
-      "fwss_version": "1.6.0",
-      "pdp_version": "3.5.0"
+      "fwss_version": "1.7.0",
+      "pdp_version": "3.6.0"
     },
     "FILECOIN_PAY_ADDRESS": "0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa",
     "PDP_VERIFIER_PROXY_ADDRESS": "0xBADd0B92C1c71d02E7d520f64c0876538fa2557F",
-    "PDP_VERIFIER_IMPLEMENTATION_ADDRESS": "0x04D4CdB99E34D7e9a366E7eba7A835e034bc41b1",
+    "PDP_VERIFIER_IMPLEMENTATION_ADDRESS": "0x715567a1f7315580fd705291cC70fDD67690c371",
     "SESSION_KEY_REGISTRY_ADDRESS": "0x74FD50525A958aF5d484601E252271f9625231aB",
     "SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS": "0xf55dDbf63F1b55c3F1D4FA7e339a68AB7b64A5eB",
-    "SERVICE_PROVIDER_REGISTRY_IMPLEMENTATION_ADDRESS": "0x1Bb676392272313598930FEf8D5B66FFECcE02F0",
+    "SERVICE_PROVIDER_REGISTRY_IMPLEMENTATION_ADDRESS": "0x442869EED644C88DD54bbEc6ed01f811aa3E324b",
     "SIGNATURE_VERIFICATION_LIB_ADDRESS": "0x63904443e46cc9F3db35CB4Fe16c76E7ffCA453e",
     "RAILS_LIB_ADDRESS": "0x54aC29E68B3C7C5F7F315CeF1a85ECA848B88a9b",
     "FWSS_PROXY_ADDRESS": "0x8408502033C418E1bbC97cE9ac48E5528F371A9f",
@@ -52,13 +52,12 @@
         "pinned": true
       },
       "SERVICE_PROVIDER_REGISTRY_IMPLEMENTATION": {
-        "initcode_hash": "0xd0999d49e64712aa62f6139d4d98c4f1fab903734a713308bab3ef1a6397f542",
+        "initcode_hash": "0xcd86764cbb51dc3a9a428119b18e1c467f24bfd99d88f0b1a0b7088d38749027",
         "artifact_contract": "src/ServiceProviderRegistry.sol:ServiceProviderRegistry",
         "libraries": {},
         "constructor_args": [
-          "3"
-        ],
-        "pinned": true
+          "4"
+        ]
       },
       "FWSS_PROXY": {
         "initcode_hash": "0x3e2779ec9d23761f6466083f8c4f938dc2479a0d48037c1803b7b3592c58bd11",
@@ -121,14 +120,14 @@
         "pinned": true
       },
       "PDP_VERIFIER_IMPLEMENTATION": {
-        "initcode_hash": "0x2ae11470a908b1d8a1a90573d98918e83668b8d350c1d3e2f6bfd6599cfae697",
+        "initcode_hash": "0xfdedc273753f3f7b2aa9aa87d1b25e1e6443af015a674641eb9acd57b5b1f71c",
         "artifact_contract": "lib/pdp/src/PDPVerifier.sol:PDPVerifier",
         "libraries": {},
         "constructor_args": [
-          "4",
-          "150"
-        ],
-        "pinned": true
+          "5",
+          "150",
+          "0xf55dDbf63F1b55c3F1D4FA7e339a68AB7b64A5eB"
+        ]
       },
       "FWSS_DISPATCHER_TRANSITION": {
         "initcode_hash": "0x8521ceb641c360da941b7e6e8ee7f4396caeaec443d393f6c2050e0b280b3cf2",
@@ -148,15 +147,15 @@
     "metadata": {
       "commit": "649e23f3329abf6a24d01c30359958ee7d0e0948",
       "deployed_at": "2026-10-21T18:46:51Z",
-      "fwss_version": "1.6.0",
-      "pdp_version": "3.5.0"
+      "fwss_version": "1.7.0",
+      "pdp_version": "3.6.0"
     },
     "FILECOIN_PAY_ADDRESS": "0x09a0fDc2723fAd1A7b8e3e00eE5DF73841df55a0",
     "PDP_VERIFIER_PROXY_ADDRESS": "0x85e366Cf9DD2c0aE37E963d9556F5f4718d6417C",
-    "PDP_VERIFIER_IMPLEMENTATION_ADDRESS": "0x04D4CdB99E34D7e9a366E7eba7A835e034bc41b1",
+    "PDP_VERIFIER_IMPLEMENTATION_ADDRESS": "0xeF963C5426b9C21b470afAcaf76D6514E1c332B1",
     "SESSION_KEY_REGISTRY_ADDRESS": "0x518411c2062E119Aaf7A8B12A2eDf9a939347655",
     "SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS": "0x839e5c9988e4e9977d40708d0094103c0839Ac9D",
-    "SERVICE_PROVIDER_REGISTRY_IMPLEMENTATION_ADDRESS": "0x0dF90c9a20b3f1E383c7196C06943565396c0956",
+    "SERVICE_PROVIDER_REGISTRY_IMPLEMENTATION_ADDRESS": "0x3Edeba6Db713d24a385EF6F600781390dc864eF2",
     "SIGNATURE_VERIFICATION_LIB_ADDRESS": "0xa3c88DD6510f88747742482f0963Bb5aE670b022",
     "RAILS_LIB_ADDRESS": "0xee2407847A4ccDdBB7eA6F188F19e998F0c92C2a",
     "FWSS_PROXY_ADDRESS": "0x02925630df557F957f70E112bA06e50965417CA0",
@@ -227,23 +226,22 @@
         "pinned": true
       },
       "PDP_VERIFIER_IMPLEMENTATION": {
-        "initcode_hash": "0x2ae11470a908b1d8a1a90573d98918e83668b8d350c1d3e2f6bfd6599cfae697",
+        "initcode_hash": "0xfdedc273753f3f7b2aa9aa87d1b25e1e6443af015a674641eb9acd57b5b1f71c",
         "artifact_contract": "lib/pdp/src/PDPVerifier.sol:PDPVerifier",
         "libraries": {},
         "constructor_args": [
-          "4",
-          "10"
-        ],
-        "pinned": true
+          "5",
+          "10",
+          "0x839e5c9988e4e9977d40708d0094103c0839Ac9D"
+        ]
       },
       "SERVICE_PROVIDER_REGISTRY_IMPLEMENTATION": {
-        "initcode_hash": "0xd0999d49e64712aa62f6139d4d98c4f1fab903734a713308bab3ef1a6397f542",
+        "initcode_hash": "0xcd86764cbb51dc3a9a428119b18e1c467f24bfd99d88f0b1a0b7088d38749027",
         "artifact_contract": "src/ServiceProviderRegistry.sol:ServiceProviderRegistry",
         "libraries": {},
         "constructor_args": [
-          "3"
-        ],
-        "pinned": true
+          "4"
+        ]
       },
       "PDP_VERIFIER_PROXY": {
         "initcode_hash": "0x460ab109982867b4e11bd02e84d83dfaef4aad379625b07382854b7199beab09",
