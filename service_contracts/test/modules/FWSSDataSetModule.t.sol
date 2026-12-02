@@ -44,14 +44,6 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
     using SafeERC20 for MockERC20;
     using PDPOffering for PDPOffering.Schema;
 
-    function createDataSetForServiceProviderTest(address provider, address clientAddress, string memory label)
-        internal
-        returns (uint256)
-    {
-        (string[] memory keys, string[] memory values) = _getSingleMetadataKV("label", label);
-        return createDataSetForClient(provider, clientAddress, keys, values);
-    }
-
     function testCreateDataSetCreatesRail() public {
         // Prepare ExtraData - withCDN key presence means CDN is enabled
         (string[] memory metadataKeys, string[] memory metadataValues) = _getSingleMetadataKV("withCDN", "true");

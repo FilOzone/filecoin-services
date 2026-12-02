@@ -283,6 +283,54 @@ abstract contract FilecoinWarmStorageServiceFixture is MockFVMTest, FWSSDeployer
         pdpServiceWithPayments.addApprovedProvider(4);
     }
 
+    /**
+     * @notice Helper function to create a data set and return its ID
+     * @dev This function sets up the necessary state for service provider change testing
+     * @param provider The service provider address
+     * @param clientAddress The client address
+     * @return The created data set ID
+     */
+    function createDataSetForServiceProviderTest(
+        address provider,
+        address clientAddress,
+        string memory /*metadata*/
+    )
+        internal
+        virtual
+        returns (uint256)
+    {
+        (string[] memory metadataKeys, string[] memory metadataValues) = _getSingleMetadataKV("label", "Test Data Set");
+
+        // Prepare extra data
+        FWSSDataSetModule.DataSetCreateData memory createData = FWSSDataSetModule.DataSetCreateData({
+            payer: clientAddress,
+            clientDataSetId: nextClientDataSetId++,
+            metadataKeys: metadataKeys,
+            metadataValues: metadataValues,
+            signature: FAKE_SIGNATURE
+        });
+
+        bytes memory encodedData = abi.encode(
+            createData.payer,
+            createData.clientDataSetId,
+            createData.metadataKeys,
+            createData.metadataValues,
+            createData.signature
+        );
+
+        // Setup client payment approval if not already done
+        vm.startPrank(clientAddress);
+        payments.setOperatorApproval(mockUSDFC, address(pdpServiceWithPayments), true, 1000e18, 1000e18, 365 days);
+        mockUSDFC.approve(address(payments), 100e18);
+        payments.deposit(mockUSDFC, clientAddress, 100e18);
+        vm.stopPrank();
+
+        // Create data set as approved provider
+        makeSignaturePass(clientAddress);
+        vm.prank(provider);
+        return mockPDPVerifier.createDataSet(pdpServiceWithPayments, encodedData);
+    }
+
     function _seedLegacyPieceMetadata(uint256 dataSetId, uint256 pieceId, string[] memory keys, string[] memory values)
         internal
     {

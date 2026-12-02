@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 pragma solidity ^0.8.20;
 
-import {FilecoinWarmStorageServiceTest} from "./FilecoinWarmStorageService.t.sol";
+import {FilecoinWarmStorageServiceFixture} from "./helpers/FilecoinWarmStorageServiceFixture.sol";
 import {stdError} from "forge-std/StdError.sol";
 import {Cids} from "@pdp/Cids.sol";
 import {DataSetInfoView} from "../src/lib/FWSSViewTypes.sol";
@@ -21,7 +21,7 @@ import {
     TERMINATE_FEE
 } from "../src/lib/PriceListUSDFC.sol";
 
-contract OpFeesTest is FilecoinWarmStorageServiceTest {
+contract OpFeesTest is FilecoinWarmStorageServiceFixture {
     uint256 constant PIECE_HEIGHT = 4;
     uint256 constant PIECE_LEAVES = 1 << PIECE_HEIGHT;
     // Minimum N such that pending = CREATE_DATA_SET_FEE + ADD_PIECES_BASE_FEE + N * ADD_PIECES_PER_PIECE_FEE
