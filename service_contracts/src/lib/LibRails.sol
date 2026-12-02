@@ -326,10 +326,12 @@ library LibRails {
 
         newCacheMissRailId = 0;
         if (oldCacheMissRailId != 0) {
-            FilecoinPayV1.RailView memory oldCacheMiss = payments.getRail(oldCacheMissRailId);
-            require(oldCacheMiss.endEpoch == 0, Errors.CacheMissPaymentAlreadyTerminated(dataSetId));
-            newCacheMissRailId =
-                _retargetRail(payments, oldCacheMissRailId, oldCacheMiss, newPayee, oldCacheMiss.lockupFixed);
+            try payments.getRail(oldCacheMissRailId) returns (FilecoinPayV1.RailView memory oldCacheMiss) {
+                if (oldCacheMiss.endEpoch == 0) {
+                    newCacheMissRailId =
+                        _retargetRail(payments, oldCacheMissRailId, oldCacheMiss, newPayee, oldCacheMiss.lockupFixed);
+                }
+            } catch {}
         }
 
         emit DataSetPayeeRetargeted(
