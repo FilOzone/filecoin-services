@@ -67,8 +67,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
 
     event DataSetAuthorizerSet(uint256 indexed dataSetId, address indexed authorizer);
 
-    /// @notice Emitted when the payer tops up the lifecycle reserve, on FilecoinPayV1 and FilecoinPayV2 alike.
-    /// @dev FilecoinPayV2 logs nothing for a lock, so this is the only log of a FilecoinPayV2 top-up.
+    /// @notice Emitted when the payer tops up the lifecycle reserve.
     /// @param amountAdded The increase applied: the low 96 bits of the requested amount
     /// @param totalLifecycleReserve lifecycleReserveBalance after the top-up
     event LifecycleReserveToppedUp(uint256 indexed dataSetId, uint256 amountAdded, uint256 totalLifecycleReserve);
@@ -303,8 +302,8 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
      * @notice Pre-funds the lifecycle reserve beyond the automatic target
      * @dev Useful before scheduling many piece removals or before terminating.
      *      Cannot be called after termination; FilecoinPay forbids raising lockupFixed on a terminated rail.
-     *      On FilecoinPayV1 it raises the PDP rail's lockupFixed; on FilecoinPayV2 it locks `amount` more of the
-     *      payer's FilecoinPayV2 balance on the PDP rail. Neither deposits new funds.
+     *      FilecoinPayV2 data sets revert with UnsupportedPayVersion: they pay one-time fees as they arise, so they
+     *      have no reserve to top up.
      * @param dataSetId The ID of the data set
      * @param amount Additional amount to add to the lifecycle reserve
      */
@@ -316,13 +315,10 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
 
         StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) revert Errors.UnsupportedPayVersion(terms.payVersion);
         uint96 increase = uint96(amount);
         uint96 newBalance = info.lifecycleReserveBalance + increase;
-        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) {
-            _lockOnPdpRail(dataSetId, terms.token, payer, info.payee, increase);
-        } else {
-            paymentContract.modifyRailLockup(info.pdpRailId, DEFAULT_LOCKUP_PERIOD, newBalance);
-        }
+        paymentContract.modifyRailLockup(info.pdpRailId, DEFAULT_LOCKUP_PERIOD, newBalance);
         info.lifecycleReserveBalance = newBalance;
         emit LifecycleReserveToppedUp(dataSetId, increase, newBalance);
     }

@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {Errors} from "../Errors.sol";
 import {FWSSOwnable} from "../lib/FWSSOwnable.sol";
 import {STORAGE_PRICE_PER_TIB_PER_MONTH, TOKEN_DECIMALS} from "../lib/PriceListUSDFC.sol";
 import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
@@ -14,7 +15,6 @@ contract FWSSStorageTermsModule is FWSSOwnable {
 
     error InvalidTokenDecimals(uint8 tokenDecimals);
     error PriceBelowMinimum(uint96 pricePerTiBPerMonth, uint256 minimumPricePerTiBPerMonth);
-    error UnsupportedPayVersion(uint8 payVersion);
 
     function registerStorageTerms(StorageTerms calldata terms) external onlyOwner returns (bytes32 storageTermsId) {
         _validate(terms);
@@ -36,7 +36,7 @@ contract FWSSStorageTermsModule is FWSSOwnable {
     }
 
     function _validate(StorageTerms calldata terms) private view {
-        if (terms.payVersion > PAY_VERSION_FILECOIN_PAY_V2) revert UnsupportedPayVersion(terms.payVersion);
+        if (terms.payVersion > PAY_VERSION_FILECOIN_PAY_V2) revert Errors.UnsupportedPayVersion(terms.payVersion);
         uint8 tokenDecimals = terms.token == address(0) ? uint8(TOKEN_DECIMALS) : IERC20Metadata(terms.token).decimals();
         if (tokenDecimals != terms.tokenDecimals || tokenDecimals > TOKEN_DECIMALS) {
             revert InvalidTokenDecimals(terms.tokenDecimals);

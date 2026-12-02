@@ -720,6 +720,17 @@
   },
   {
     "type": "error",
+    "name": "UnsupportedPayVersion",
+    "inputs": [
+      {
+        "name": "payVersion",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "UnsupportedSignatureV",
     "inputs": [
       {
@@ -2765,17 +2776,6 @@
         "name": "minimumPricePerTiBPerMonth",
         "type": "uint256",
         "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "UnsupportedPayVersion",
-    "inputs": [
-      {
-        "name": "payVersion",
-        "type": "uint8",
-        "internalType": "uint8"
       }
     ]
   },
