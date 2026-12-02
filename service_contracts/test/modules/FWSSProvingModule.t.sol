@@ -24,14 +24,6 @@ contract FWSSProvingModuleTest is FilecoinWarmStorageServiceFixture {
         provingModule = FWSSProvingModule(address(pdpServiceWithPayments));
     }
 
-    function createDataSetForServiceProviderTest(address provider, address clientAddress, string memory)
-        internal
-        returns (uint256)
-    {
-        (string[] memory keys, string[] memory values) = _getSingleMetadataKV("label", "Test Data Set");
-        return createDataSetForClient(provider, clientAddress, keys, values);
-    }
-
     function testConstructorRejectsZeroPaymentsAddress() public {
         vm.expectRevert(abi.encodeWithSelector(Errors.ZeroAddress.selector, Errors.AddressField.FilecoinPayV1));
         new FWSSProvingModule(address(0), address(mockPDPVerifier));
