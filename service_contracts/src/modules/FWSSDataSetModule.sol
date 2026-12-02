@@ -319,6 +319,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         if (info.pdpEndEpoch == 0) {
             // Abandonment path: rail was never terminated via terminateService.
             // SP forfeits pending op-fees; lifecycle reserve returns to the payer.
+            require(_isV1Rail(info.pdpRailId), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
             _verifyInactivity(dataSetId);
             // abandonRails also terminates CDN rails and clears the proving activation epoch
             paymentContract.abandonRails(
@@ -328,17 +329,20 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
             // Normal path: terminateService was already called.
             // Verify the payment window has elapsed and the rail is fully settled.
             require(block.number >= info.pdpEndEpoch, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
-            try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
-                require(
-                    rail.settledUpTo >= rail.endEpoch,
-                    Errors.RailNotFullySettled(info.pdpRailId, rail.settledUpTo, rail.endEpoch)
-                );
-            } catch {
-                // Rail is finalized (zeroed out), meaning it was already fully settled
-            }
-            // Terminate CDN rails if configured, giving FilBeam a graceful settle window
-            if (info.cdnRailId != 0) {
-                LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
+            // terminateService closes a FilecoinPayV2 PDP rail at once, so only FilecoinPayV1 rails need the checks.
+            if (_isV1Rail(info.pdpRailId)) {
+                try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
+                    require(
+                        rail.settledUpTo >= rail.endEpoch,
+                        Errors.RailNotFullySettled(info.pdpRailId, rail.settledUpTo, rail.endEpoch)
+                    );
+                } catch {
+                    // Rail is finalized (zeroed out), meaning it was already fully settled
+                }
+                // Terminate CDN rails if configured, giving FilBeam a graceful settle window
+                if (info.cdnRailId != 0) {
+                    LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
+                }
             }
             delete provingActivationEpoch[dataSetId];
         }

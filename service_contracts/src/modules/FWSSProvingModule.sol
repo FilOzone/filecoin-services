@@ -221,7 +221,8 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
             LibStoragePayments.updatePaymentRates(
                 dataSetId, info, newRate, pending, info.lifecycleReserveBalance, false, paymentContract
             );
-        } else {
+        } else if (info.pdpEndEpoch == 0) {
+            // A terminated FilecoinPayV2 rail is gone and has no rate left to update.
             // The rate may already be right, set by a later piecesAdded or kept by rounding. setRate settles first and
             // reverts for a payer who is behind, which an unchanged rate must not do, as on FilecoinPayV1.
             if (LibRailsV2.rateLockup(newRate) == info.pdpRateLockup) return;

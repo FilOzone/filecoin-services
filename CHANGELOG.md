@@ -35,6 +35,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   The rate change settles the rail first, so the `settleRail` callback arbitrates the epochs since the last settlement at the old rate.
   When the rail already has that rate, set by a later `piecesAdded` or kept by rounding, `nextProvingPeriod` leaves the rail alone, so a payer who is behind does not block proving.
 
+- `terminateService` with a payer signature on a FilecoinPayV2 data set ends the PDP rail at once.
+  FWSS settles the rail, pays the scaled terminate fee from the lifecycle reserve to the payee, returns the rest of the rail's balance to the payer, and terminates the rail.
+  It sets `pdpEndEpoch` to the current block and emits `PDPPaymentTerminated`.
+  `terminateService` without a signature or for a data set with CDN rails, the abandonment path of `dataSetDeleted`, and `terminateCDNService` revert with `UnsupportedPayVersion` on FilecoinPayV2 data sets.
+  After the termination, adding pieces and scheduling piece removals revert.
+
 ## [1.6.0] - FWSS Storage Terms and Piece Metadata Cleanup
 
 This contract-stack release adds owner-registered storage terms to FilecoinWarmStorageService (FWSS), so each data set selects an immutable currency and price at creation, and takes legacy piece metadata cleanup out of the proving path. It is the first upgrade delivered as a josuke migration on the ERC-8167 dispatcher. The FWSS proxy addresses do not change.

@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
@@ -155,6 +156,42 @@ library LibRailsV2 {
         info.pdpRateLockup = newLockup;
 
         emit RailRateUpdated(dataSetId, info.pdpRailId, newRate);
+    }
+
+    /// @notice Ends a data set's PDP rail at once: pays the proven epochs the payer funded and the termination fee to
+    /// the payee, returns the rest of the rail's balance to the payer, and terminates the rail
+    /// @dev The settleRail callback must see the lifecycle reserve and the rate lockup still recorded, or it pays them
+    /// out as held payment. Emptying the rail first stops terminateRail from paying the payer's unsettled epochs out of the lock
+    /// without proofs; if the refund lets settlement advance, its callback pays only the proven epochs.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param dataSetId The data set the PDP rail pays for
+    /// @param token The rail's currency; address(0) is native FIL
+    /// @param payer The rail's payer
+    /// @param payee The rail's recipient
+    /// @param fee The termination fee, at most the rail's lifecycle reserve
+    function closePdpRail(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        address token,
+        address payer,
+        address payee,
+        uint256 fee
+    ) internal {
+        uint64 nonce = pdpRailNonce(dataSetId);
+        uint256 tokenId = uint256(uint160(token));
+        payments.settleRail(address(this), payer, payee, nonce, tokenId);
+
+        RailId pdpRail = RailId.wrap(railId(payer, payee, token, nonce));
+        uint256 available = RailIdLibrary.getRail(IExtsload(address(payments)), pdpRail).available;
+        if (available != 0) {
+            // ScriptBuilder grows at the free-memory pointer, so nothing may allocate between newScript() and build().
+            ScriptBuilder script = newScript().setToken(token).setRail(payer, payee, nonce);
+            if (fee != 0) script = script.disburse(uint128(fee));
+            if (available > fee) script = script.unlock(uint128(available - fee));
+            payments.executeScript(NONE, script.build());
+        }
+
+        payments.terminateRail(address(this), payer, payee, nonce, tokenId);
     }
 
     /// @notice The lock that backs a PDP rail's rate: DEFAULT_LOCKUP_PERIOD epochs of payment, as FilecoinPayV1 keeps

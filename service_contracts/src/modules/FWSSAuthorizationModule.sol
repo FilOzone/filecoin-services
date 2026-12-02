@@ -90,6 +90,9 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         uint256 cdnRailId
     );
 
+    /// @notice The PDP rail stops paying after endEpoch; the proving module emits it for FilecoinPayV1 rails
+    event PDPPaymentTerminated(uint256 indexed dataSetId, uint256 endEpoch, uint256 pdpRailId);
+
     /**
      * @notice Handles pieces being added to a data set and emits associated metadata
      * @dev Called by the PDPVerifier contract when pieces are added to a data set.
@@ -240,6 +243,9 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             );
             info.pendingOneTimePayments = newPending;
         } else {
+            // A terminated FilecoinPayV2 rail is gone, so nothing could take the fee.
+            require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+
             // FilecoinPayV2 lets FWSS take the fee from the payer's balance now, so it never waits in the reserve.
             filecoinPayV2.chargeOnPdpRail(
                 dataSetId,
@@ -283,15 +289,30 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             bytes memory signature = abi.decode(extraData, (bytes));
             approver = verifyTerminateServiceSignature(info.payer, dataSetId, signature);
             immediateTermination = true;
-            info.pendingOneTimePayments = _addPendingFee(
-                info.pendingOneTimePayments, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info))
-            );
         } else {
             require(
                 msg.sender == info.payer || msg.sender == info.serviceProvider,
                 Errors.CallerNotPayerOrPayee(dataSetId, info.payer, info.serviceProvider, msg.sender)
             );
             approver = msg.sender;
+        }
+
+        if (!_isV1Rail(info.pdpRailId)) {
+            // FilecoinPayV2 data sets end only by consent until the one-sided notice period is designed, and only
+            // without CDN rails until their teardown is: dataSetDeleted could not delete such a data set.
+            require(
+                immediateTermination && info.cdnRailId == 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
+            );
+            _closePdpRailV2(dataSetId, info, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info)));
+
+            emit ServiceTerminated(approver, dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
+            return;
+        }
+
+        if (immediateTermination) {
+            info.pendingOneTimePayments = _addPendingFee(
+                info.pendingOneTimePayments, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info))
+            );
         }
 
         uint96 pending = info.pendingOneTimePayments;
@@ -338,6 +359,27 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         paymentContract.modifyRailLockup(pdpRailId, DEFAULT_LOCKUP_PERIOD, newBalance);
         info.lifecycleReserveBalance = newBalance;
         emit LifecycleReserveToppedUp(dataSetId, increase, newBalance);
+    }
+
+    /// @notice Ends a FilecoinPayV2 data set's payment at once, charging the termination fee from its reserve
+    /// @param dataSetId The data set to terminate
+    /// @param info The data set's stored info
+    /// @param terminateFee The termination fee in the data set's currency
+    function _closePdpRailV2(uint256 dataSetId, DataSetInfo storage info, uint256 terminateFee) private {
+        uint256 reserve = info.lifecycleReserveBalance;
+        filecoinPayV2.closePdpRail(
+            dataSetId,
+            LibStorageTerms.getRecord(info.storageTermsId).token,
+            info.payer,
+            info.payee,
+            terminateFee < reserve ? terminateFee : reserve
+        );
+
+        info.lifecycleReserveBalance = 0;
+        info.pdpRateLockup = 0;
+        info.pdpEndEpoch = block.number;
+
+        emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
     }
 
     function requirePaymentNotTerminated(uint256 dataSetId) internal view {
