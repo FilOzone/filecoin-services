@@ -2,11 +2,11 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
-import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {CDNPaymentRailsToppedUp, RailRateUpdated} from "./LibRails.sol";
+import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CREATE_DATA_SET_FEE,
@@ -15,6 +15,7 @@ import {
     DEFAULT_LOCKUP_PERIOD,
     TERMINATE_FEE
 } from "./PriceListUSDFC.sol";
+import {FWSSStorage} from "../storage/FWSSStorage.sol";
 
 /// @title LibRailsV2
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
@@ -116,51 +117,47 @@ library LibRailsV2 {
 
     /// @notice Sets a data set's PDP rail rate, moves the rate lockup with it, and pays a one-time fee to the payee
     /// @dev Lock, unlock, disburse, setRate and setRail need no grant from the payer, so the script runs with no
-    /// permissions. setRate goes first: it settles the rail, and the settleRail callback sizes the held payment by the
-    /// old rate's lockup.
+    /// permissions. setRate settles the rail first, so the new lockup is stored only after the script: the
+    /// settleRail callback must still see the lockup the rail holds.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
-    /// @param pdpRailId The data set's PDP rail
-    /// @param token The rail's currency; address(0) is native FIL
-    /// @param payer The rail's payer
-    /// @param payee The rail's recipient
+    /// @param info The data set's record, whose pdpRateLockup tracks the lock
     /// @param newRate The rail's new rate per epoch
     /// @param fee The one-time fee to pay
     function setPdpRate(
         FilecoinPayV2 payments,
         uint256 dataSetId,
-        uint256 pdpRailId,
-        address token,
-        address payer,
-        address payee,
+        FWSSStorage.DataSetInfo storage info,
         uint256 newRate,
         uint256 fee
     ) internal {
         require(newRate <= type(uint88).max, RateTooLarge(newRate));
-        uint256 oldLockup =
-            rateLockup(RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(pdpRailId)).incomingRate);
+        uint256 oldLockup = info.pdpRateLockup;
         uint256 newLockup = rateLockup(newRate);
-        uint256 lockAmount = fee;
+        // Lock and unlock cancel out, so the script carries only their difference.
+        uint256 lockAmount;
         uint256 unlockAmount;
-        if (newLockup > oldLockup) {
-            lockAmount += newLockup - oldLockup;
+        if (newLockup + fee > oldLockup) {
+            lockAmount = newLockup + fee - oldLockup;
         } else {
-            unlockAmount = oldLockup - newLockup;
+            unlockAmount = oldLockup - newLockup - fee;
         }
+        address token = LibStorageTerms.getRecord(info.storageTermsId).token;
         uint64 nonce = pdpRailNonce(dataSetId);
 
         // ScriptBuilder grows at the free-memory pointer, so nothing may allocate between newScript() and build().
-        ScriptBuilder script = newScript().setToken(token).setRail(payer, payee, nonce).setRate(uint88(newRate));
+        ScriptBuilder script =
+            newScript().setToken(token).setRail(info.payer, info.payee, nonce).setRate(uint88(newRate));
         if (unlockAmount != 0) script = script.unlock(uint128(unlockAmount));
         if (lockAmount != 0) script = script.lock(uint128(lockAmount));
         if (fee != 0) script = script.disburse(uint128(fee));
         payments.executeScript(NONE, script.build());
+        info.pdpRateLockup = newLockup;
 
-        emit RailRateUpdated(dataSetId, pdpRailId, newRate);
+        emit RailRateUpdated(dataSetId, info.pdpRailId, newRate);
     }
 
     /// @notice The lock that backs a PDP rail's rate: DEFAULT_LOCKUP_PERIOD epochs of payment, as FilecoinPayV1 keeps
-    /// @dev Nothing stores the lock, so changing DEFAULT_LOCKUP_PERIOD needs a migration of the locks on live rails.
     /// @param rate The rail's rate per epoch
     /// @return The amount locked on the rail for the rate
     function rateLockup(uint256 rate) internal pure returns (uint256) {

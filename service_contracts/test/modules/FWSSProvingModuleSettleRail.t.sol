@@ -49,6 +49,14 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         assertGt(lifecycleReserve, 0, "the data set has a lifecycle reserve");
         // the rails lock the rate's lockup beside the reserve, as piecesAdded does on FilecoinPayV2
         rateLockup = RATE * DEFAULT_LOCKUP_PERIOD;
+        _recordRateLockup();
+    }
+
+    /// @dev Records the rate lockup on the data set, as piecesAdded does on FilecoinPayV2
+    function _recordRateLockup() internal {
+        // relative slot 12 holds pdpRateLockup
+        bytes32 slot = bytes32(uint256(keccak256(abi.encode(dataSetId, DATA_SET_INFO_SLOT))) + 12);
+        vm.store(address(pdpServiceWithPayments), slot, bytes32(rateLockup));
     }
 
     // Rail setup, as dataSetCreated will do once it moves to FilecoinPayV2
@@ -100,6 +108,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         vm.prank(address(pdpServiceWithPayments));
         filecoinPayV2.executeScript(script.build());
         rateLockup = newLockup;
+        _recordRateLockup();
     }
 
     /// @dev What the rail keeps for a live data set: the lifecycle reserve and the rate lockup

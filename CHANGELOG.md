@@ -30,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   A rate that drops after processed deletions unlocks the difference.
   A payer short of the lock or the fee reverts with FilecoinPayV2 `InsufficientBalance`, and a payer whose balance has run out reverts with `Behind`.
   A rate above FilecoinPayV2's `uint88` reverts with the new `RateTooLarge` error.
-  The `settleRail` callback counts neither the reserve nor that lock as held payment.
+  `DataSetInfo` records that lock in a new `pdpRateLockup` field at relative slot 12, so the `settleRail` callback counts neither the reserve nor the lock as held payment without reading the rail.
 
 ## [1.6.0] - FWSS Storage Terms and Piece Metadata Cleanup
 

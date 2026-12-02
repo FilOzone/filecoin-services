@@ -18,6 +18,7 @@ abstract contract FWSSStorage {
         uint96 lifecycleReserveBalance; // local mirror of rail's lockupFixed; decremented on flush
         bool pieceRemovalsPending; // removals scheduled since the last nextProvingPeriod, which refreshes the rate
         bytes32 storageTermsId; // Relative slot 11; zero selects the immutable legacy terms.
+        uint256 pdpRateLockup; // FilecoinPayV2 only: the PDP rail's lock for its rate, beside the lifecycle reserve
     }
 
     struct PlannedUpgrade {

@@ -152,15 +152,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 paymentContract
             );
         } else {
-            filecoinPayV2.setPdpRate(
-                dataSetId,
-                info.pdpRailId,
-                LibStorageTerms.getRecord(info.storageTermsId).token,
-                payer,
-                info.payee,
-                newRate,
-                fee
-            );
+            filecoinPayV2.setPdpRate(dataSetId, info, newRate, fee);
         }
 
         if (metadataOmitted) {

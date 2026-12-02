@@ -7,6 +7,8 @@ import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
+import {newScript} from "@filecoin-pay-v2/lib/Script.sol";
+import {CHALLENGES_PER_PROOF} from "../../src/lib/FWSSConstants.sol";
 import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
 import {LibRailsV2} from "../../src/lib/LibRailsV2.sol";
 import {RailRateUpdated} from "../../src/lib/LibRails.sol";
@@ -20,6 +22,7 @@ import {
     TERMINATE_FEE
 } from "../../src/lib/PriceListUSDFC.sol";
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
+import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 import {CreationSixDecimalToken} from "../StorageTermsCreation.t.sol";
@@ -284,6 +287,26 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         );
     }
 
+    function testRateDropUnlocksOnlyWhatTheFeeLeaves() public {
+        _fundV2Payer(payer, 10e18);
+        uint256 dataSetId = _create(v2Terms, false);
+        _addPieces(dataSetId, 4, PIECE_HEIGHT);
+        uint256 oldRate = _rateFor(dataSetId);
+        mockPDPVerifier.setDataSetLeafCount(dataSetId, 0);
+        uint256 rate = _rateForLeaves(Cids.leafCount(0, PIECE_HEIGHT));
+        uint256 unlock = (oldRate - rate) * DEFAULT_LOCKUP_PERIOD - _addFee(1);
+        address payee = pdpServiceWithPayments.getDataSet(dataSetId).payee;
+
+        // The lock for the fee cancels against the unlock, so the script unlocks the difference and never locks
+        bytes memory script = newScript().setToken(address(mockUSDFC))
+            .setRail(payer, payee, FLAG_CALLBACK | uint64(dataSetId)).setRate(uint88(rate)).unlock(uint128(unlock))
+            .disburse(uint128(_addFee(1))).build();
+        vm.expectCall(
+            address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)", uint256(0), script)
+        );
+        _addPieces(dataSetId, 1, PIECE_HEIGHT);
+    }
+
     function testAddKeepsHeldPayment() public {
         _fundV2Payer(payer, 10e18);
         uint256 dataSetId = _create(v2Terms, false);
@@ -328,6 +351,41 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
             _balance(serviceProvider, address(mockUSDFC)),
             CREATE_DATA_SET_FEE + _addFee(1) + _addFee(2),
             "the open period pays nothing yet"
+        );
+    }
+
+    function testAddAfterAProvenPeriodReleasesItsHeldPayment() public {
+        _fundV2Payer(payer, 10e18);
+        uint256 dataSetId = _create(v2Terms, false);
+        _addPieces(dataSetId, 1, PIECE_HEIGHT);
+        uint256 firstRate = _rateFor(dataSetId);
+        uint256 leafCount = mockPDPVerifier.getDataSetLeafCount(dataSetId);
+        (uint64 maxProvingPeriod, uint256 challengeWindow,,) = pdpServiceWithPayments.getPDPConfig();
+        uint256 deadline = vm.getBlockNumber() + maxProvingPeriod;
+        _nextProvingPeriod(dataSetId, deadline - challengeWindow / 2, leafCount);
+
+        // Settling in the deadline block holds the whole period 0, then its proof lands
+        vm.roll(deadline);
+        filecoinPayV2.settleRail(
+            address(pdpServiceWithPayments),
+            payer,
+            serviceProvider,
+            FLAG_CALLBACK | uint64(dataSetId),
+            uint256(uint160(address(mockUSDFC)))
+        );
+        vm.prank(address(mockPDPVerifier));
+        FWSSProvingModule(address(pdpServiceWithPayments))
+            .possessionProven(dataSetId, leafCount, 12345, CHALLENGES_PER_PROOF);
+        vm.roll(deadline + 1);
+        _nextProvingPeriod(dataSetId, deadline + maxProvingPeriod - challengeWindow / 2, leafCount);
+
+        // The add's callback tells the held payment from the lock the rail had before the rate rose
+        uint256 payeeBefore = _balance(serviceProvider, address(mockUSDFC));
+        _addPieces(dataSetId, 2, PIECE_HEIGHT);
+        assertEq(
+            _balance(serviceProvider, address(mockUSDFC)) - payeeBefore,
+            maxProvingPeriod * firstRate + _addFee(2),
+            "the proof of period 0 releases its held payment"
         );
     }
 
