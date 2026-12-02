@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Fixed
+
+- `LibSignatureVerification.recoverSigner` reverts with `SignatureRecoveryFailed()` when a signature recovers to the zero address, so FWSS never looks up `address(0)` as a session key. `ServiceProviderRegistry` already rejected this case.
+
 ## [1.7.0] - SP Payee and Worker Rotation
 
 This contract-stack release lets a storage provider rotate its worker and payee wallets without moving its data sets. It upgrades ServiceProviderRegistry and PDPVerifier alongside FilecoinWarmStorageService (FWSS); the proxy addresses do not change. Upgrade the contracts in this order on each network: ServiceProviderRegistry, then PDPVerifier, then FWSS.

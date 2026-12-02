@@ -217,6 +217,9 @@ library Errors {
     /// @param v The actual v value provided
     error UnsupportedSignatureV(uint8 v);
 
+    /// @notice Signature recovers to the zero address, i.e. to no signer
+    error SignatureRecoveryFailed();
+
     /// @notice The epoch range is invalid
     /// @notice Will be emitted if any of the following conditions is NOT met:
     /// @notice 1. fromEpoch must be less than toEpoch

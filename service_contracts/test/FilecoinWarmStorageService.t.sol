@@ -5076,6 +5076,15 @@ contract SignatureCheckingService {
     function doRecoverSigner(bytes32 messageHash, bytes memory signature) public pure returns (address) {
         return LibSignatureVerification.recoverSigner(messageHash, signature);
     }
+
+    function doVerifyCreateDataSetSignature(
+        address payer,
+        bytes memory signature,
+        bytes32 digest,
+        SessionKeyRegistry sessionKeyRegistry
+    ) public view {
+        LibSignatureVerification.verifyCreateDataSetSignature(payer, signature, digest, sessionKeyRegistry);
+    }
 }
 
 contract FilecoinWarmStorageServiceSignatureTest is Test {
@@ -5184,6 +5193,39 @@ contract FilecoinWarmStorageServiceSignatureTest is Test {
 
         vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedSignatureV.selector, 25));
         pdpService.doRecoverSigner(messageHash, invalidSignature);
+    }
+
+    // ecrecover returns address(0) for a well-formed signature that recovers to no key.
+    bytes private constant ZERO_RECOVERING_SIGNATURE = abi.encodePacked(bytes32(0), bytes32(0), uint8(27));
+
+    function testRecoverSignerRejectsZeroAddress() public {
+        vm.expectRevert(Errors.SignatureRecoveryFailed.selector);
+        pdpService.doRecoverSigner(keccak256(abi.encode(42)), ZERO_RECOVERING_SIGNATURE);
+    }
+
+    function testVerifyRejectsZeroSignerEvenWhenPayerAuthorizedIt() public {
+        bytes32[] memory permissions = new bytes32[](1);
+        permissions[0] = LibSignatureVerification.CREATE_DATA_SET_TYPEHASH;
+        vm.prank(payer);
+        sessionKeyRegistry.login(address(0), type(uint256).max, permissions, "test");
+
+        vm.expectRevert(Errors.SignatureRecoveryFailed.selector);
+        pdpService.doVerifyCreateDataSetSignature(
+            payer, ZERO_RECOVERING_SIGNATURE, keccak256(abi.encode(42)), sessionKeyRegistry
+        );
+    }
+
+    function testVerifyAcceptsPayerAndAuthorizedSessionKey() public {
+        bytes32 digest = keccak256(abi.encode(42));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(payerPrivateKey, digest);
+        pdpService.doVerifyCreateDataSetSignature(payer, abi.encodePacked(r, s, v), digest, sessionKeyRegistry);
+
+        bytes32[] memory permissions = new bytes32[](1);
+        permissions[0] = LibSignatureVerification.CREATE_DATA_SET_TYPEHASH;
+        vm.prank(payer);
+        sessionKeyRegistry.login(wrongSigner, type(uint256).max, permissions, "test");
+        (v, r, s) = vm.sign(wrongSignerPrivateKey, digest);
+        pdpService.doVerifyCreateDataSetSignature(payer, abi.encodePacked(r, s, v), digest, sessionKeyRegistry);
     }
 }
 
