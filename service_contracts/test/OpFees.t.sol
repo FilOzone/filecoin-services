@@ -252,7 +252,10 @@ contract OpFeesTest is FilecoinWarmStorageServiceFixture {
     function test_terminateFee_notChargedOnPayerDirectCall() public {
         (uint256 dataSetId,,,,) = _createDataSetWithPiece();
 
-        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        uint96 reserveBefore = info.lifecycleReserveBalance;
+        (, uint256 spFundsBefore,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(info.pendingOneTimePayments, 0);
 
         vm.prank(client);
         pdpServiceWithPayments.terminateService(dataSetId);
@@ -260,12 +263,20 @@ contract OpFeesTest is FilecoinWarmStorageServiceFixture {
         assertEq(
             pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0, "no fee on payer direct termination"
         );
+
+        info = pdpServiceWithPayments.getDataSet(dataSetId);
+        assertEq(info.lifecycleReserveBalance, reserveBefore, "reserve unchanged without terminate fee");
+        (, uint256 spFundsAfter,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(spFundsAfter, spFundsBefore, "SP funds unchanged without terminate fee");
     }
 
     function test_terminateFee_notChargedOnSpInitiated() public {
         (uint256 dataSetId,,,,) = _createDataSetWithPiece();
 
-        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        uint96 reserveBefore = info.lifecycleReserveBalance;
+        (, uint256 spFundsBefore,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(info.pendingOneTimePayments, 0);
 
         vm.prank(sp1);
         pdpServiceWithPayments.terminateService(dataSetId);
@@ -273,6 +284,11 @@ contract OpFeesTest is FilecoinWarmStorageServiceFixture {
         assertEq(
             pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0, "no fee on SP-initiated termination"
         );
+
+        info = pdpServiceWithPayments.getDataSet(dataSetId);
+        assertEq(info.lifecycleReserveBalance, reserveBefore, "reserve unchanged without terminate fee");
+        (, uint256 spFundsAfter,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(spFundsAfter, spFundsBefore, "SP funds unchanged without terminate fee");
     }
 
     function testFuzz_terminateLegacyRate_flushesPendingFees(bool payerInitiated, bool underfunded) public {
