@@ -83,7 +83,16 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         external
         onlyPDPVerifier
     {
-        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, dataSetInfo[dataSetId].pdpEndEpoch);
+        DataSetInfo storage info = dataSetInfo[dataSetId];
+        if (_isV1Rail(info.pdpRailId)) {
+            LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
+        } else {
+            // A FilecoinPayV2 rail ends at once, so a proof in its last block would earn nothing.
+            require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+
+            // The proof succeeds so the repair persists, and earns nothing on a rail that is gone.
+            if (_reconcileClosedPdpRail(dataSetId, info)) return;
+        }
 
         if (provenThisPeriod[dataSetId]) {
             revert Errors.ProofAlreadySubmitted(dataSetId);
@@ -123,9 +132,10 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         external
         onlyPDPVerifier
     {
-        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, dataSetInfo[dataSetId].pdpEndEpoch);
-
         DataSetInfo storage info = dataSetInfo[dataSetId];
+        // A FilecoinPayV2 rail that is gone ends the data set at this block, so _updateRateAfterRemovals skips it.
+        if (!_isV1Rail(info.pdpRailId)) _reconcileClosedPdpRail(dataSetId, info);
+        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
 
         uint256 activationEpoch = provingActivationEpoch[dataSetId];
         if (provingDeadlines[dataSetId] == NO_PROVING_DEADLINE) {
@@ -364,6 +374,14 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
             stillHeld += addsHeld;
         }
 
+        // No proof can arrive for an ended rail, so FWSS refunds what it would hold. Holding it would let
+        // terminateRail pay it to the payee as debt without a proof.
+        uint256 endEpoch = info.pdpEndEpoch;
+        if (stillHeld != 0 && endEpoch != 0 && block.number >= endEpoch) {
+            refund += stillHeld;
+            stillHeld = 0;
+        }
+
         emit PDPPaymentSettled(dataSetId, pdpRailId, prevSettledEpoch, settledUpTo, payout, refund, stillHeld);
         return _settlementScript(refund, payout);
     }
@@ -383,6 +401,14 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
             return (0, amount, 0);
         }
         return (0, 0, amount);
+    }
+
+    /// @dev Marks a FilecoinPayV2 data set ended when its PDP rail is gone, as after the payer terminated it
+    function _reconcileClosedPdpRail(uint256 dataSetId, DataSetInfo storage info) private returns (bool) {
+        if (!filecoinPayV2.reconcileClosedPdpRail(info)) return false;
+
+        emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
+        return true;
     }
 
     /// @dev Builds the settlement script last: the builder appends at the free memory pointer, so nothing may allocate
@@ -487,7 +513,6 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
     }
 
     function _isPeriodProven(uint256 dataSetId, uint256 periodId) private view returns (bool) {
-        uint256 isProven = provenPeriods[dataSetId][periodId >> 8] & (1 << (periodId & 255));
-        return isProven != 0;
+        return LibProving.isPeriodProven(provenPeriods[dataSetId], periodId);
     }
 }

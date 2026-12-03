@@ -93,6 +93,18 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
     /// @notice The PDP rail stops paying after endEpoch; the proving module emits it for FilecoinPayV1 rails
     event PDPPaymentTerminated(uint256 indexed dataSetId, uint256 endEpoch, uint256 pdpRailId);
 
+    /// @notice How a FilecoinPayV2 PDP rail settlement over (fromEpoch, toEpoch] was arbitrated
+    /// @param held The rail's whole held payment after this settlement
+    event PDPPaymentSettled(
+        uint256 indexed dataSetId,
+        uint256 indexed railId,
+        uint256 fromEpoch,
+        uint256 toEpoch,
+        uint256 payout,
+        uint256 refund,
+        uint256 held
+    );
+
     /**
      * @notice Handles pieces being added to a data set and emits associated metadata
      * @dev Called by the PDPVerifier contract when pieces are added to a data set.
@@ -298,6 +310,12 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         }
 
         if (!_isV1Rail(info.pdpRailId)) {
+            // The payer may have ended the rail on FilecoinPayV2 directly; record that instead of failing to close it.
+            if (filecoinPayV2.reconcileClosedPdpRail(info)) {
+                emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
+                return;
+            }
+
             // FilecoinPayV2 data sets end only by consent until the one-sided notice period is designed, and only
             // without CDN rails until their teardown is: dataSetDeleted could not delete such a data set.
             require(
@@ -366,18 +384,24 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
     /// @param info The data set's stored info
     /// @param terminateFee The termination fee in the data set's currency
     function _closePdpRailV2(uint256 dataSetId, DataSetInfo storage info, uint256 terminateFee) private {
+        // Set before the close, so its settleRail callbacks refund what they would hold for a proof that cannot come.
+        info.pdpEndEpoch = block.number;
+
         uint256 reserve = info.lifecycleReserveBalance;
-        filecoinPayV2.closePdpRail(
+        (uint256 settledUpTo, uint256 heldPayout, uint256 heldRefund) = filecoinPayV2.closePdpRail(
             dataSetId,
-            LibStorageTerms.getRecord(info.storageTermsId).token,
-            info.payer,
-            info.payee,
+            info,
+            provenPeriods[dataSetId],
+            provingActivationEpoch[dataSetId],
+            maxProvingPeriod,
             terminateFee < reserve ? terminateFee : reserve
         );
+        if (heldPayout != 0 || heldRefund != 0) {
+            emit PDPPaymentSettled(dataSetId, info.pdpRailId, settledUpTo, settledUpTo, heldPayout, heldRefund, 0);
+        }
 
         info.lifecycleReserveBalance = 0;
         info.pdpRateLockup = 0;
-        info.pdpEndEpoch = block.number;
 
         emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
     }

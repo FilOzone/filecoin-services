@@ -111,6 +111,8 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         uint256 indexed dataSetId, address indexed oldServiceProvider, address indexed newServiceProvider
     );
 
+    event PDPPaymentTerminated(uint256 indexed dataSetId, uint256 endEpoch, uint256 pdpRailId);
+
     event DataSetCreated(
         uint256 indexed dataSetId,
         uint256 indexed providerId,
@@ -316,6 +318,11 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Cache before either branch clears it — needed to bound the provenPeriods loop below.
         uint256 activation = provingActivationEpoch[dataSetId];
 
+        // The payer may have ended a FilecoinPayV2 rail directly; the data set then ends at this block.
+        if (!_isV1Rail(info.pdpRailId) && filecoinPayV2.reconcileClosedPdpRail(info)) {
+            emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
+        }
+
         if (info.pdpEndEpoch == 0) {
             // Abandonment path: rail was never terminated via terminateService.
             // SP forfeits pending op-fees; lifecycle reserve returns to the payer.
@@ -329,8 +336,11 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
             // Normal path: terminateService was already called.
             // Verify the payment window has elapsed and the rail is fully settled.
             require(block.number >= info.pdpEndEpoch, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
-            // terminateService closes a FilecoinPayV2 PDP rail at once, so only FilecoinPayV1 rails need the checks.
-            if (_isV1Rail(info.pdpRailId)) {
+            // A FilecoinPayV2 PDP rail is gone once ended, so only FilecoinPayV1 rails need the checks. FilecoinPayV2 CDN
+            // rails have no teardown yet, and deleting the record would strand their lockup.
+            if (!_isV1Rail(info.pdpRailId)) {
+                require(info.cdnRailId == 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
+            } else {
                 try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
                     require(
                         rail.settledUpTo >= rail.endEpoch,
