@@ -30,6 +30,8 @@ function hashTypedDataV4(IFilecoinWarmStorageService fwss, bytes32 structHash) v
 }
 
 contract ExampleSponsoredDataSetFactory {
+    error ZeroCurator();
+
     event NewSponsoredDataSet(
         ExampleSponsoredDataSet indexed dataSet, address indexed curator, address indexed payee, address beneficiary
     );
@@ -58,6 +60,8 @@ contract ExampleSponsoredDataSetFactory {
         address curator,
         address beneficiary
     ) external returns (ExampleSponsoredDataSet) {
+        // CURATOR doubles as the data set's initialized flag, and FWSS must never look up address(0) as a session key.
+        require(curator != address(0), ZeroCurator());
         bytes32 createDataSetStructHash =
             LibSignatureVerification.createDataSetStructHash(0, payee, metadataKeys, metadataValues);
         bytes32 createDataSetHash = hashTypedDataV4(WARM_STORAGE_SERVICE, createDataSetStructHash);
@@ -74,7 +78,6 @@ contract ExampleSponsoredDataSetFactory {
 /// This contract pays for the data set and authorizes a key to perform its curation.
 contract ExampleSponsoredDataSet {
     error AlreadyInitialized();
-    error ZeroCurator();
     error NotPayer(address expected, address actual);
     error NotCurator(address expected, address actual);
     error AlreadyFinalized();
@@ -146,14 +149,10 @@ contract ExampleSponsoredDataSet {
         SESSION_KEY_REGISTRY = sessionKeyRegistry;
         TOKEN = token;
         PDP_VERIFIER = PDPVerifier(fwss.pdpVerifierAddress());
-        // Only clones are data sets: the implementation itself can never be initialized.
-        CURATOR = address(this);
     }
 
     function initialize(address createDataSetSigner, address curator, address beneficiary) external {
         require(CURATOR == address(0), AlreadyInitialized());
-        // CURATOR doubles as the initialized flag, and FWSS must never look up address(0) as a session key.
-        require(curator != address(0), ZeroCurator());
 
         bytes32[] memory createPerms = new bytes32[](1);
         createPerms[0] = LibSignatureVerification.CREATE_DATA_SET_TYPEHASH;

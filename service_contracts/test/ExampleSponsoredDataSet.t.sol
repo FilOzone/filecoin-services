@@ -315,7 +315,7 @@ contract ExampleSponsoredDataSetTest is MockFVMTest, FWSSDeployer {
     function testInitDataSetRevertsIfCuratorIsZero() public {
         string[] memory emptyKeys = new string[](0);
         string[] memory emptyValues = new string[](0);
-        vm.expectRevert(ExampleSponsoredDataSet.ZeroCurator.selector);
+        vm.expectRevert(ExampleSponsoredDataSetFactory.ZeroCurator.selector);
         factory.initDataSet(payee, emptyKeys, emptyValues, address(0), beneficiary);
     }
 
@@ -325,12 +325,6 @@ contract ExampleSponsoredDataSetTest is MockFVMTest, FWSSDeployer {
         ExampleSponsoredDataSet dataSet = factory.initDataSet(payee, emptyKeys, emptyValues, curator, beneficiary);
         vm.expectRevert(ExampleSponsoredDataSet.AlreadyInitialized.selector);
         dataSet.initialize(address(1), address(this), address(this));
-    }
-
-    function testImplementationCannotBeInitialized() public {
-        ExampleSponsoredDataSet implementation = factory.IMPLEMENTATION();
-        vm.expectRevert(ExampleSponsoredDataSet.AlreadyInitialized.selector);
-        implementation.initialize(address(1), address(this), address(this));
     }
 
     function testReleaseRevertsIfNotBound() public {
