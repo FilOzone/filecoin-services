@@ -1269,17 +1269,6 @@
   },
   {
     "type": "error",
-    "name": "CacheMissPaymentAlreadyTerminated",
-    "inputs": [
-      {
-        "name": "dataSetId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "CallerNotProviderWorker",
     "inputs": [
       {
@@ -1640,6 +1629,17 @@
   {
     "type": "error",
     "name": "CDNPaymentAlreadyTerminated",
+    "inputs": [
+      {
+        "name": "dataSetId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "CacheMissPaymentAlreadyTerminated",
     "inputs": [
       {
         "name": "dataSetId",
