@@ -313,12 +313,13 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         require(payer != address(0), Errors.InvalidDataSetId(dataSetId));
         require(msg.sender == payer, Errors.CallerNotPayer(dataSetId, payer, msg.sender));
         require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
-
         StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
-        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) revert Errors.UnsupportedPayVersion(terms.payVersion);
+        require(terms.payVersion != PAY_VERSION_FILECOIN_PAY_V2, Errors.UnsupportedPayVersion(terms.payVersion));
+
+        uint256 pdpRailId = info.pdpRailId;
         uint96 increase = uint96(amount);
         uint96 newBalance = info.lifecycleReserveBalance + increase;
-        paymentContract.modifyRailLockup(info.pdpRailId, DEFAULT_LOCKUP_PERIOD, newBalance);
+        paymentContract.modifyRailLockup(pdpRailId, DEFAULT_LOCKUP_PERIOD, newBalance);
         info.lifecycleReserveBalance = newBalance;
         emit LifecycleReserveToppedUp(dataSetId, increase, newBalance);
     }

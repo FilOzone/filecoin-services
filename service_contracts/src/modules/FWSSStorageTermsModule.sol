@@ -36,7 +36,7 @@ contract FWSSStorageTermsModule is FWSSOwnable {
     }
 
     function _validate(StorageTerms calldata terms) private view {
-        if (terms.payVersion > PAY_VERSION_FILECOIN_PAY_V2) revert Errors.UnsupportedPayVersion(terms.payVersion);
+        require(terms.payVersion <= PAY_VERSION_FILECOIN_PAY_V2, Errors.UnsupportedPayVersion(terms.payVersion));
         uint8 tokenDecimals = terms.token == address(0) ? uint8(TOKEN_DECIMALS) : IERC20Metadata(terms.token).decimals();
         if (tokenDecimals != terms.tokenDecimals || tokenDecimals > TOKEN_DECIMALS) {
             revert InvalidTokenDecimals(terms.tokenDecimals);
