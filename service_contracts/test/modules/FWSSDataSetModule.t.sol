@@ -3109,6 +3109,62 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         assertEq(payments.getRail(before.pdpRailId).lockupFixed, 0, "old PDP rail should be drained");
     }
 
+    function _networkFee(uint256 amount) internal view returns (uint256) {
+        uint256 denominator = payments.NETWORK_FEE_DENOMINATOR();
+        return (amount * payments.NETWORK_FEE_NUMERATOR() + denominator - 1) / denominator;
+    }
+
+    /// @dev Settles one-time CDN and cache-miss egress as FilBeam, asserting the call still goes
+    ///      through after a payee retarget and that each rail credits its own payee net of the
+    ///      network fee. `settleFilBeamPaymentRails` needs both rail ids, so dropping the
+    ///      cache-miss rail from storage would lock FilBeam out of the CDN rail too.
+    function _assertFilBeamSettles(
+        uint256 dataSetId,
+        uint256 cdnAmount,
+        uint256 cacheMissAmount,
+        address expectedCacheMissPayee
+    ) internal {
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        assertEq(
+            payments.getRail(info.cdnRailId).to, filBeamBeneficiary, "CDN egress always pays the FilBeam beneficiary"
+        );
+        assertEq(
+            payments.getRail(info.cacheMissRailId).to,
+            expectedCacheMissPayee,
+            "cache-miss rail should pay the expected payee"
+        );
+        assertTrue(expectedCacheMissPayee != filBeamBeneficiary, "test needs distinct payees to read credits apart");
+
+        (uint256 cdnFundsBefore,,,) = payments.accounts(mockUSDFC, filBeamBeneficiary);
+        (uint256 cacheMissFundsBefore,,,) = payments.accounts(mockUSDFC, expectedCacheMissPayee);
+        uint256 cdnLockupBefore = payments.getRail(info.cdnRailId).lockupFixed;
+        uint256 cacheMissLockupBefore = payments.getRail(info.cacheMissRailId).lockupFixed;
+
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.settleFilBeamPaymentRails(dataSetId, cdnAmount, cacheMissAmount);
+
+        (uint256 cdnFundsAfter,,,) = payments.accounts(mockUSDFC, filBeamBeneficiary);
+        (uint256 cacheMissFundsAfter,,,) = payments.accounts(mockUSDFC, expectedCacheMissPayee);
+        assertEq(
+            cdnFundsAfter - cdnFundsBefore, cdnAmount - _networkFee(cdnAmount), "FilBeam beneficiary should be credited"
+        );
+        assertEq(
+            cacheMissFundsAfter - cacheMissFundsBefore,
+            cacheMissAmount - _networkFee(cacheMissAmount),
+            "cache-miss egress should be credited to the expected payee"
+        );
+        assertEq(
+            payments.getRail(info.cdnRailId).lockupFixed,
+            cdnLockupBefore - cdnAmount,
+            "CDN settlement should draw down its lockup"
+        );
+        assertEq(
+            payments.getRail(info.cacheMissRailId).lockupFixed,
+            cacheMissLockupBefore - cacheMissAmount,
+            "cache-miss settlement should draw down its lockup"
+        );
+    }
+
     function testRetargetDataSetPayee_liveCacheMissRail() public {
         (uint256 dataSetId, DataSetInfoView memory before, address newPayee) = _createCDNDataSetWithRotatedPayee();
         FilecoinPayV1.RailView memory oldCacheMiss = payments.getRail(before.cacheMissRailId);
@@ -3135,6 +3191,9 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         FilecoinPayV1.RailView memory drained = payments.getRail(before.cacheMissRailId);
         assertEq(drained.lockupFixed, 0, "old cache-miss rail should be drained");
         assertEq(drained.endEpoch, 0, "old cache-miss rail should not be terminated");
+
+        // FilBeam keeps settling egress; cache-miss revenue now follows the new payee.
+        _assertFilBeamSettles(dataSetId, 50000, 25000, newPayee);
     }
 
     function testRetargetDataSetPayee_terminatedCacheMissRail() public {
@@ -3152,12 +3211,21 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         _assertPdpRailRetargeted(dataSetId, before, newPayee);
 
         DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
-        assertEq(info.cacheMissRailId, 0, "terminated cache-miss rail should be dropped, not replaced");
+        assertEq(
+            info.cacheMissRailId,
+            before.cacheMissRailId,
+            "terminated cache-miss rail should be retained so FilBeam can still settle it"
+        );
 
         FilecoinPayV1.RailView memory untouched = payments.getRail(before.cacheMissRailId);
         assertEq(untouched.endEpoch, terminated.endEpoch, "terminated cache-miss rail should be left alone");
         assertEq(untouched.lockupFixed, terminated.lockupFixed, "terminated cache-miss lockup should be left alone");
         assertEq(untouched.to, before.payee, "terminated cache-miss rail should still pay the old payee");
+
+        // Egress accrued before cancellation is still owed to the old payee, and the live CDN rail
+        // is only reachable through the same call, so both must stay settleable.
+        assertTrue(block.number < terminated.endEpoch, "settlement window should still be open");
+        _assertFilBeamSettles(dataSetId, 50000, 25000, before.payee);
     }
 
     function testRetargetDataSetPayee_finalizedCacheMissRail() public {
@@ -3181,6 +3249,13 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
             0,
             "finalized cache-miss rail should be dropped, not replaced"
         );
+
+        // Nothing is left to settle on a finalized cache-miss rail, and because
+        // settleFilBeamPaymentRails requires both rail ids, dropping it also ends FilBeam's
+        // settlement of the CDN rail for this data set.
+        vm.expectRevert(abi.encodeWithSelector(Errors.InvalidDataSetId.selector, dataSetId));
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.settleFilBeamPaymentRails(dataSetId, 50000, 0);
     }
 
     function testGetServicePriceValues() public view {

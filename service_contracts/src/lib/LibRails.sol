@@ -330,8 +330,13 @@ library LibRails {
                 if (oldCacheMiss.endEpoch == 0) {
                     newCacheMissRailId =
                         _retargetRail(payments, oldCacheMissRailId, oldCacheMiss, newPayee, oldCacheMiss.lockupFixed);
+                } else {
+                    // rail is terminated but not yet finalized
+                    newCacheMissRailId = oldCacheMissRailId;
                 }
-            } catch {}
+            } catch {
+                // rail is finalized
+            }
         }
 
         emit DataSetPayeeRetargeted(
