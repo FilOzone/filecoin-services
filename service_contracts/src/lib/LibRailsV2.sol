@@ -21,9 +21,6 @@ library LibRailsV2 {
     using RailIdLibrary for Stream;
     using RailIdLibrary for StreamState;
 
-    // Each rail role gets its own nonce, so rails stay distinct when the payee is the FilBeam beneficiary.
-    uint64 internal constant CDN_RAIL_NONCE_FLAG = 1 << 62;
-
     error DataSetIdTooLarge(uint256 dataSetId);
 
     /// @notice Opens the data set's rails on FilecoinPayV2 in one script, with this contract as their operator.
@@ -46,11 +43,10 @@ library LibRailsV2 {
         address filBeamBeneficiaryAddress,
         uint8 tokenDecimals
     ) internal returns (uint256 pdpRailId, uint256 cacheMissRailId, uint256 cdnRailId) {
-        require(dataSetId < CDN_RAIL_NONCE_FLAG, DataSetIdTooLarge(dataSetId));
+        require(dataSetId < FLAG_CALLBACK, DataSetIdTooLarge(dataSetId));
         bool hasCDN = filBeamBeneficiaryAddress != address(0);
-        uint64 cacheMissNonce = uint64(dataSetId);
-        uint64 pdpNonce = FLAG_CALLBACK | cacheMissNonce;
-        uint64 cdnNonce = CDN_RAIL_NONCE_FLAG | cacheMissNonce;
+        uint64 nonce = uint64(dataSetId);
+        uint64 pdpNonce = FLAG_CALLBACK | nonce;
 
         // The lifecycle reserve is a lock on the PDP rail. A payer balance short of the locks reverts in executeScript.
         uint256 lifecycleReserve = StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, tokenDecimals);
@@ -65,15 +61,15 @@ library LibRailsV2 {
         ScriptBuilder script =
             newScript().setToken(token).createRail(payer, payee, pdpNonce).lock(uint128(lifecycleReserve));
         if (hasCDN) {
-            script = script.createRail(payer, payee, cacheMissNonce).lock(uint128(cacheMissLockup))
-                .createRail(payer, filBeamBeneficiaryAddress, cdnNonce).lock(uint128(cdnLockup));
+            script = script.createRail(payer, payee, nonce).lock(uint128(cacheMissLockup))
+                .createRail(payer, filBeamBeneficiaryAddress, nonce).lock(uint128(cdnLockup));
         }
         payments.executeScript(CREATE_RAIL, script.build());
 
         pdpRailId = railId(payer, payee, token, pdpNonce);
         if (hasCDN) {
-            cacheMissRailId = railId(payer, payee, token, cacheMissNonce);
-            cdnRailId = railId(payer, filBeamBeneficiaryAddress, token, cdnNonce);
+            cacheMissRailId = railId(payer, payee, token, nonce);
+            cdnRailId = railId(payer, filBeamBeneficiaryAddress, token, nonce);
             emit CDNPaymentRailsToppedUp(dataSetId, cdnLockup, cdnLockup, cacheMissLockup, cacheMissLockup);
         }
     }
@@ -101,16 +97,15 @@ library LibRailsV2 {
         if (cdnAmount == 0 && cacheMissAmount == 0) {
             return;
         }
+        uint64 nonce = uint64(dataSetId);
         ScriptBuilder script = newScript().setToken(token);
         if (cdnAmount > 0) {
-            uint64 cdnNonce = CDN_RAIL_NONCE_FLAG | uint64(dataSetId);
             uint128 cdnAmountToDisburse = uint128(cdnAmount);
-            script = script.setRail(payer, filBeamBeneficiaryAddress, cdnNonce).disburse(cdnAmountToDisburse);
+            script = script.setRail(payer, filBeamBeneficiaryAddress, nonce).disburse(cdnAmountToDisburse);
         }
         if (cacheMissAmount > 0) {
-            uint64 cacheMissNonce = uint64(dataSetId);
             uint128 cacheMissAmountToDisburse = uint128(cacheMissAmount);
-            script = script.setRail(payer, payee, cacheMissNonce).disburse(cacheMissAmountToDisburse);
+            script = script.setRail(payer, payee, nonce).disburse(cacheMissAmountToDisburse);
         }
         payments.executeScript(NONE, script.build());
     }
@@ -151,15 +146,14 @@ library LibRailsV2 {
         );
         uint128 cdnLock = uint128(cdnAmountToAdd);
         uint128 cacheMissLock = uint128(cacheMissAmountToAdd);
-        uint64 cacheMissNonce = uint64(dataSetId);
-        uint64 cdnNonce = CDN_RAIL_NONCE_FLAG | cacheMissNonce;
+        uint64 nonce = uint64(dataSetId);
 
         ScriptBuilder script = newScript().setToken(token);
         if (cdnLock > 0) {
-            script = script.setRail(payer, filBeamBeneficiaryAddress, cdnNonce).lock(cdnLock);
+            script = script.setRail(payer, filBeamBeneficiaryAddress, nonce).lock(cdnLock);
         }
         if (cacheMissLock > 0) {
-            script = script.setRail(payer, payee, cacheMissNonce).lock(cacheMissLock);
+            script = script.setRail(payer, payee, nonce).lock(cacheMissLock);
         }
         payments.executeScript(NONE, script.build());
 
