@@ -149,6 +149,8 @@ contract ExampleSponsoredDataSet {
         SESSION_KEY_REGISTRY = sessionKeyRegistry;
         TOKEN = token;
         PDP_VERIFIER = PDPVerifier(fwss.pdpVerifierAddress());
+        // The implementation sits at a factory nonce like any clone, so it must never be initialized.
+        CURATOR = address(this);
     }
 
     function initialize(address createDataSetSigner, address curator, address beneficiary) external {

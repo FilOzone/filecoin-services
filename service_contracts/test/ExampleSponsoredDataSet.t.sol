@@ -327,6 +327,12 @@ contract ExampleSponsoredDataSetTest is MockFVMTest, FWSSDeployer {
         dataSet.initialize(address(1), address(this), address(this));
     }
 
+    function testImplementationCannotBeInitialized() public {
+        ExampleSponsoredDataSet implementation = factory.IMPLEMENTATION();
+        vm.expectRevert(ExampleSponsoredDataSet.AlreadyInitialized.selector);
+        implementation.initialize(address(1), address(this), address(this));
+    }
+
     function testReleaseRevertsIfNotBound() public {
         string[] memory emptyKeys = new string[](0);
         string[] memory emptyValues = new string[](0);

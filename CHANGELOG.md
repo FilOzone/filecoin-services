@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 ### Fixed
 
 - `LibSignatureVerification.recoverSigner` reverts with `SignatureRecoveryFailed()` when a signature recovers to the zero address, so FWSS never looks up `address(0)` as a session key. `ServiceProviderRegistry` already rejected this case.
-- `ExampleSponsoredDataSetFactory.initDataSet` reverts with `ZeroCurator()` for a zero curator, which had left the clone open to a second `initialize` and logged in `address(0)` as a session key.
+- `ExampleSponsoredDataSetFactory.initDataSet` reverts with `ZeroCurator()` for a zero curator, which had left the clone open to a second `initialize` and logged in `address(0)` as a session key. The factory's implementation contract can no longer be initialized, so it cannot be used as a migration successor.
 
 ## [1.7.0] - SP Payee and Worker Rotation
 
