@@ -211,23 +211,17 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
     /// @param leafCount The data set's leaf count after PDPVerifier dropped the removed pieces.
     function _updateRateAfterRemovals(uint256 dataSetId, DataSetInfo storage info, uint256 leafCount) private {
         bool hadRemovals = _consumePieceRemovals(dataSetId, info);
+        bool isV1 = _isV1Rail(info.pdpRailId);
+        uint96 pending = isV1 ? info.pendingOneTimePayments : 0;
+        // FilecoinPayV2 data sets pay their fees as they arise, so only removals leave the rate to update.
+        if (!hadRemovals && pending == 0) return;
 
-        if (_isV1Rail(info.pdpRailId)) {
-            uint96 pending = info.pendingOneTimePayments;
-            if (!hadRemovals && pending == 0) return;
+        uint256 newRate = StoragePricing.calculateStorageRate(leafCount, info.storageTermsId);
+        if (isV1) {
             LibStoragePayments.updatePaymentRates(
-                dataSetId,
-                info,
-                StoragePricing.calculateStorageRate(leafCount, info.storageTermsId),
-                pending,
-                info.lifecycleReserveBalance,
-                false,
-                paymentContract
+                dataSetId, info, newRate, pending, info.lifecycleReserveBalance, false, paymentContract
             );
-        } else if (hadRemovals) {
-            // FilecoinPayV2 data sets pay their fees as they arise, so only removals leave the rate to update.
-            uint256 newRate = StoragePricing.calculateStorageRate(leafCount, info.storageTermsId);
-
+        } else {
             // The rate may already be right, set by a later piecesAdded or kept by rounding. setRate settles first and
             // reverts for a payer who is behind, which an unchanged rate must not do, as on FilecoinPayV1.
             if (LibRailsV2.rateLockup(newRate) == info.pdpRateLockup) return;
