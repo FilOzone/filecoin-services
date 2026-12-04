@@ -5,14 +5,17 @@ import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
-import {CDNPaymentRailsToppedUp} from "./LibRails.sol";
+import {CDNPaymentRailsToppedUp, RailRateUpdated} from "./LibRails.sol";
+import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CREATE_DATA_SET_FEE,
     DEFAULT_CACHE_MISS_LOCKUP_AMOUNT,
     DEFAULT_CDN_LOCKUP_AMOUNT,
+    DEFAULT_LOCKUP_PERIOD,
     TERMINATE_FEE
 } from "./PriceListUSDFC.sol";
+import {FWSSStorage} from "../storage/FWSSStorage.sol";
 
 /// @title LibRailsV2
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
@@ -23,6 +26,7 @@ library LibRailsV2 {
     uint64 internal constant CDN_RAIL_NONCE_FLAG = 1 << 62;
 
     error DataSetIdTooLarge(uint256 dataSetId);
+    error RateTooLarge(uint256 rate);
 
     /// @notice Opens the data set's rails on FilecoinPayV2 in one script, with this contract as their operator,
     /// and pays the creation fee to the payee.
@@ -109,6 +113,55 @@ library LibRailsV2 {
             NONE,
             newScript().setToken(token).setRail(payer, payee, nonce).lock(uint128(fee)).disburse(uint128(fee)).build()
         );
+    }
+
+    /// @notice Sets a data set's PDP rail rate, moves the rate lockup with it, and pays a one-time fee to the payee
+    /// @dev Lock, unlock, disburse, setRate and setRail need no grant from the payer, so the script runs with no
+    /// permissions. setRate settles the rail first, so the new lockup is stored only after the script: the
+    /// settleRail callback must still see the lockup the rail holds.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param dataSetId The data set the PDP rail pays for
+    /// @param info The data set's record, whose pdpRateLockup tracks the lock
+    /// @param newRate The rail's new rate per epoch
+    /// @param fee The one-time fee to pay
+    function setPdpRate(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        FWSSStorage.DataSetInfo storage info,
+        uint256 newRate,
+        uint256 fee
+    ) internal {
+        require(newRate <= type(uint88).max, RateTooLarge(newRate));
+        uint256 oldLockup = info.pdpRateLockup;
+        uint256 newLockup = rateLockup(newRate);
+        // Lock and unlock cancel out, so the script carries only their difference.
+        uint256 lockAmount;
+        uint256 unlockAmount;
+        if (newLockup + fee > oldLockup) {
+            lockAmount = newLockup + fee - oldLockup;
+        } else {
+            unlockAmount = oldLockup - newLockup - fee;
+        }
+        address token = LibStorageTerms.getRecord(info.storageTermsId).token;
+        uint64 nonce = pdpRailNonce(dataSetId);
+
+        // ScriptBuilder grows at the free-memory pointer, so nothing may allocate between newScript() and build().
+        ScriptBuilder script =
+            newScript().setToken(token).setRail(info.payer, info.payee, nonce).setRate(uint88(newRate));
+        if (unlockAmount != 0) script = script.unlock(uint128(unlockAmount));
+        if (lockAmount != 0) script = script.lock(uint128(lockAmount));
+        if (fee != 0) script = script.disburse(uint128(fee));
+        payments.executeScript(NONE, script.build());
+        info.pdpRateLockup = newLockup;
+
+        emit RailRateUpdated(dataSetId, info.pdpRailId, newRate);
+    }
+
+    /// @notice The lock that backs a PDP rail's rate: DEFAULT_LOCKUP_PERIOD epochs of payment, as FilecoinPayV1 keeps
+    /// @param rate The rail's rate per epoch
+    /// @return The amount locked on the rail for the rate
+    function rateLockup(uint256 rate) internal pure returns (uint256) {
+        return rate * DEFAULT_LOCKUP_PERIOD;
     }
 
     /// @notice Pays FilBeam usage out of the data set's CDN rails in one script, mirroring FilecoinPayV1's
