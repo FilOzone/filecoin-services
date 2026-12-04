@@ -201,6 +201,31 @@
   },
   {
     "type": "event",
+    "name": "LifecycleReserveToppedUp",
+    "inputs": [
+      {
+        "name": "dataSetId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountAdded",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "totalLifecycleReserve",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "PieceAdded",
     "inputs": [
       {
@@ -690,6 +715,17 @@
         "name": "id",
         "type": "bytes32",
         "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnsupportedPayVersion",
+    "inputs": [
+      {
+        "name": "payVersion",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ]
   },
@@ -2740,17 +2776,6 @@
         "name": "minimumPricePerTiBPerMonth",
         "type": "uint256",
         "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "UnsupportedPayVersion",
-    "inputs": [
-      {
-        "name": "payVersion",
-        "type": "uint8",
-        "internalType": "uint8"
       }
     ]
   },

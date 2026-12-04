@@ -369,4 +369,8 @@ library Errors {
     /// @param requiredEpoch The first epoch at which abandonment is allowed
     /// @param currentBlock The current block number
     error DataSetNotAbandoned(uint256 dataSetId, uint256 requiredEpoch, uint256 currentBlock);
+
+    /// @notice The storage terms' payment version is unknown or not supported by this operation
+    /// @param payVersion The payment version of the storage terms
+    error UnsupportedPayVersion(uint8 payVersion);
 }

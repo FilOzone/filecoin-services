@@ -9,6 +9,7 @@ import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL, DEPOSIT, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
+import {Errors} from "../../src/Errors.sol";
 import {ServiceProviderRegistryStorage} from "../../src/ServiceProviderRegistryStorage.sol";
 import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
 import {FWSSFilecoinPayV2} from "../../src/lib/FWSSFilecoinPayV2.sol";
@@ -416,6 +417,15 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         _fundV2Payer(payer, 10e18);
         uint256 dataSetId = _create(serviceProvider, _payload(0, false));
         assertFalse(harness.isV1Rail(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId));
+    }
+
+    function testTopUpRevertsOnFilecoinPayV2() public {
+        _fundV2Payer(payer, 10e18);
+        uint256 dataSetId = _create(serviceProvider, _payload(0, false));
+
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
+        pdpServiceWithPayments.topUpLifecycleReserve(dataSetId, 1e18);
     }
 
     function _createCdnDataSet() private returns (uint256 dataSetId, DataSetInfoView memory info) {
