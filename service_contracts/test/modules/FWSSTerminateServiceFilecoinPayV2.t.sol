@@ -5,6 +5,7 @@ import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
+import {IRailTermination} from "@filecoin-pay-v2/interfaces/IRailTermination.sol";
 import {RailId, RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {Errors} from "../../src/Errors.sol";
 import {CHALLENGES_PER_PROOF} from "../../src/lib/FWSSConstants.sol";
@@ -25,6 +26,8 @@ import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.s
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 
 contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixture {
+    using RailIdLibrary for StreamState;
+
     uint8 private constant PIECE_HEIGHT = 30;
     uint256 private constant FUNDED = 10e18;
     uint256 private constant FEES = CREATE_DATA_SET_FEE + ADD_PIECES_BASE_FEE + 4 * ADD_PIECES_PER_PIECE_FEE;
@@ -155,6 +158,43 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         );
     }
 
+    // The handler can fail, as FilecoinPayV2 gives it a fixed stipend; the next FWSS entry point then records the end.
+    function _payerEndsRailWithoutNotice(uint256 id) private {
+        vm.mockCallRevert(
+            address(pdpServiceWithPayments), abi.encodePacked(IRailTermination.payerTerminatedRail.selector), ""
+        );
+        _payerEndsRail(id);
+        vm.clearMockedCalls();
+    }
+
+    function _payerTerminatesService() private {
+        vm.prank(payer);
+        pdpServiceWithPayments.terminateService(dataSetId, "");
+    }
+
+    /// @dev Ends the rail both ways from the same state and returns the balances each leaves the payer and the payee.
+    function _exitBothWays()
+        private
+        returns (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss)
+    {
+        uint256 snapshot = vm.snapshotState();
+        _payerEndsRail(dataSetId);
+        (payerDirect, payeeDirect) = (_balance(payer), _balance(serviceProvider));
+        vm.revertToState(snapshot);
+
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit FWSSAuthorizationModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
+        vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
+        emit FWSSAuthorizationModule.ServiceTerminated(payer, dataSetId, pdpRailId, 0, 0);
+        _payerTerminatesService();
+        (payerFwss, payeeFwss) = (_balance(payer), _balance(serviceProvider));
+
+        assertFalse(_rail().exists(), "rail terminated");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
+        assertEq(_pdpRateLockup(), 0, "rate lockup cleared");
+    }
+
     function _withdrawAll() private returns (uint256 amount) {
         amount = _balance(payer);
         vm.prank(payer);
@@ -222,8 +262,8 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(_balance(payer), locked - TERMINATE_FEE, "payer gets the lock back");
     }
 
-    function testOneSidedTerminationReverts() public {
-        vm.prank(payer);
+    function testServiceProviderAloneReverts() public {
+        vm.prank(serviceProvider);
         vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
         pdpServiceWithPayments.terminateService(dataSetId, "");
 
@@ -348,7 +388,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     }
 
     function testTerminateServiceRecordsARailThePayerEnded() public {
-        _payerEndsRail(dataSetId);
+        _payerEndsRailWithoutNotice(dataSetId);
         vm.roll(vm.getBlockNumber() + 10);
 
         vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
@@ -368,7 +408,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     function testProofRecordsARailThePayerEndedAndEarnsNothing() public {
         _startProving();
         vm.roll(_deadline(0) - challengeWindow / 2);
-        _payerEndsRail(dataSetId);
+        _payerEndsRailWithoutNotice(dataSetId);
         uint256 payeeBalance = _balance(serviceProvider);
 
         vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
@@ -386,7 +426,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     function testNextProvingPeriodRecordsARailThePayerEnded() public {
         _startAndProveFirstPeriod();
         _scheduleRemoval();
-        _payerEndsRail(dataSetId);
+        _payerEndsRailWithoutNotice(dataSetId);
 
         vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 0);
         vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
@@ -397,7 +437,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     }
 
     function testDeleteRecordsARailThePayerEndedAndClearsTheDataSet() public {
-        _payerEndsRail(dataSetId);
+        _payerEndsRailWithoutNotice(dataSetId);
 
         vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
         emit FWSSDataSetModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
@@ -416,7 +456,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     }
 
     function testAddAfterThePayerEndedTheRailReverts() public {
-        _payerEndsRail(dataSetId);
+        _payerEndsRailWithoutNotice(dataSetId);
 
         vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
         _addPieces(dataSetId, 1);
@@ -442,9 +482,124 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     }
 
     function testRemovalAfterThePayerEndedTheRailReverts() public {
-        _payerEndsRail(dataSetId);
+        _payerEndsRailWithoutNotice(dataSetId);
 
         vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
         _scheduleRemoval();
+    }
+
+    function testPayerTerminateOnFilecoinPayV2RecordsTheEnd() public {
+        _startProving();
+        vm.roll(_deadline(0) - challengeWindow / 2);
+
+        vm.expectCall(
+            address(pdpServiceWithPayments),
+            abi.encodeCall(IRailTermination.payerTerminatedRail, (RailId.wrap(pdpRailId)))
+        );
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit FWSSProvingModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
+        _payerEndsRail(dataSetId);
+
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
+        assertEq(_pdpRateLockup(), 0, "rate lockup cleared");
+
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _payerTerminatesService();
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _prove(dataSetId);
+    }
+
+    function testPayerTerminatedRailIgnoresASecondCall() public {
+        _payerEndsRail(dataSetId);
+        uint256 endEpoch = vm.getBlockNumber();
+        vm.roll(endEpoch + 10);
+
+        vm.recordLogs();
+        vm.prank(address(filecoinPayV2));
+        IRailTermination(address(pdpServiceWithPayments)).payerTerminatedRail(RailId.wrap(pdpRailId));
+
+        assertEq(vm.getRecordedLogs().length, 0, "no second end");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, endEpoch);
+    }
+
+    function testPayerTerminatedRailAfterAnEntryPointRecordedTheEndDoesNothing() public {
+        _payerEndsRailWithoutNotice(dataSetId);
+        vm.roll(vm.getBlockNumber() + 10);
+        _payerTerminatesService();
+        uint256 endEpoch = vm.getBlockNumber();
+        vm.roll(endEpoch + 10);
+
+        vm.recordLogs();
+        vm.prank(address(filecoinPayV2));
+        IRailTermination(address(pdpServiceWithPayments)).payerTerminatedRail(RailId.wrap(pdpRailId));
+
+        assertEq(vm.getRecordedLogs().length, 0, "no second end");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, endEpoch);
+    }
+
+    function testPayerTerminatedRailIgnoresAnUnknownRail() public {
+        vm.recordLogs();
+        vm.prank(address(filecoinPayV2));
+        IRailTermination(address(pdpServiceWithPayments)).payerTerminatedRail(RailId.wrap(pdpRailId + 1));
+
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, 0);
+    }
+
+    function testPayerTerminatedRailRejectsOtherCallers() public {
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(Errors.CallerNotPayments.selector, address(filecoinPayV2), payer));
+        IRailTermination(address(pdpServiceWithPayments)).payerTerminatedRail(RailId.wrap(pdpRailId));
+    }
+
+    function testPayerTerminateServiceMatchesThePayersExitWithUnsettledProvenFaultedAndOpenPeriods() public {
+        _startProving();
+        vm.roll(_deadline(0) - challengeWindow / 2);
+        _prove(dataSetId);
+        // periods 1 and 2 fault, period 3 is open; nothing settled since creation
+        vm.roll(_deadline(2) + 100);
+
+        (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss) = _exitBothWays();
+
+        assertEq(payeeFwss, payeeDirect, "payee");
+        assertEq(payerFwss, payerDirect, "payer");
+        uint256 accrued = (vm.getBlockNumber() - createdAt) * _rateForLeaves(4 * leavesPerPiece);
+        assertGt(payeeFwss, FEES + accrued, "the payee gets every accrued epoch and the lock");
+    }
+
+    function testPayerTerminateServiceMatchesThePayersExitWithHeldPaymentSettledThisBlock() public {
+        _startProving();
+        vm.roll(_deadline(0) - challengeWindow / 2);
+        _settle();
+
+        (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss) = _exitBothWays();
+
+        assertEq(payeeFwss, payeeDirect, "payee");
+        assertEq(payerFwss, payerDirect, "payer");
+    }
+
+    function testPayerTerminateServiceMatchesThePayersExitWhenThePayerIsBehind() public {
+        _startProving();
+        vm.roll(createdAt + 100);
+        _settle();
+        // the balance left funds settlement from the last settle to this block, so the exit settles part of the span
+        vm.roll(createdAt + 1000);
+        uint256 withdrawn = _withdrawAll();
+        vm.roll(_deadline(29) + 300);
+
+        (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss) = _exitBothWays();
+
+        assertEq(payeeFwss, payeeDirect, "payee");
+        assertEq(payerFwss, payerDirect, "payer");
+        assertEq(payeeFwss + withdrawn, FUNDED, "the payee gets all the payer left");
+    }
+
+    function testPayerAloneWithCDNRailsReverts() public {
+        uint256 cdnDataSetId = _create(true);
+
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
+        pdpServiceWithPayments.terminateService(cdnDataSetId, "");
     }
 }

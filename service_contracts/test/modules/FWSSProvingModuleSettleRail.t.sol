@@ -559,7 +559,8 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         vm.roll(midPeriod);
 
         uint256 payerBefore = _payerBalance();
-        vm.prank(client);
+        // The payer's own terminate settles without the callback, so the operator's exercises it.
+        vm.prank(address(pdpServiceWithPayments));
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
         assertEq(_payeeBalance(), maxProvingPeriod * RATE, "termination pays the proven period");
@@ -585,7 +586,8 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 midPeriod = _deadline(0) + maxProvingPeriod / 2;
         vm.roll(midPeriod);
         uint256 payerBefore = _payerBalance();
-        vm.prank(client);
+        // The payer's own terminate settles without the callback, so the operator's exercises it.
+        vm.prank(address(pdpServiceWithPayments));
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
         assertEq(_payeeBalance(), maxProvingPeriod * RATE, "termination pays nothing for the open period");

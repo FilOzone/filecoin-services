@@ -316,12 +316,18 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 return;
             }
 
-            // FilecoinPayV2 data sets end only by consent until the one-sided notice period is designed, and only
-            // without CDN rails until their teardown is: dataSetDeleted could not delete such a data set.
+            // FilecoinPayV2 data sets end by consent or by the payer alone until the service provider's notice period
+            // is designed, and only without CDN rails until their teardown is: dataSetDeleted could not delete such a
+            // data set.
             require(
-                immediateTermination && info.cdnRailId == 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
+                (immediateTermination || msg.sender == info.payer) && info.cdnRailId == 0,
+                Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
             );
-            _closePdpRailV2(dataSetId, info, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info)));
+            if (immediateTermination) {
+                _closePdpRailV2(dataSetId, info, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info)));
+            } else {
+                _exitPdpRailV2(dataSetId, info);
+            }
 
             emit ServiceTerminated(approver, dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
             return;
@@ -402,6 +408,17 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
 
         info.lifecycleReserveBalance = 0;
         info.pdpRateLockup = 0;
+
+        emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
+    }
+
+    /// @notice Ends a FilecoinPayV2 data set's payment for its payer alone, paying the payee as the payer's own exit on
+    /// FilecoinPayV2 would
+    /// @param dataSetId The data set to terminate
+    /// @param info The data set's stored info
+    function _exitPdpRailV2(uint256 dataSetId, DataSetInfo storage info) private {
+        filecoinPayV2.exitPdpRail(dataSetId, info);
+        LibRailsV2.endPdpPayment(info);
 
         emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
     }

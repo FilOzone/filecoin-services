@@ -14,6 +14,7 @@ import {StorageTerms} from "../lib/StorageTerms.sol";
 import {FWSSDataSetModule} from "../modules/FWSSDataSetModule.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 import {IRailV2} from "@filecoin-pay-v2/interfaces/IRail.sol";
+import {IRailTermination} from "@filecoin-pay-v2/interfaces/IRailTermination.sol";
 import {IValidator} from "@fws-payments/FilecoinPayV1.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {Cids} from "@pdp/Cids.sol";
@@ -26,6 +27,7 @@ import {SessionKeyRegistry} from "@session-key-registry/SessionKeyRegistry.sol";
 interface IFilecoinWarmStorageService is
     IFilecoinServiceMetadata,
     IPDPProvingSchedule,
+    IRailTermination,
     IRailV2,
     IValidator,
     PDPListener
