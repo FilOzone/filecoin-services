@@ -11,6 +11,7 @@ import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 import {FWSSFilecoinPayV2} from "../lib/FWSSFilecoinPayV2.sol";
+import {PAY_VERSION_FILECOIN_PAY_V2} from "../lib/StorageTerms.sol";
 
 /// @title FWSSFilBeamModule
 /// @notice Manages FWSS CDN payment rails and the FilBeam controller.
@@ -114,6 +115,7 @@ contract FWSSFilBeamModule is FWSSStorage, FWSSFilecoinPayV2 {
         DataSetInfo storage info = dataSetInfo[dataSetId];
         require(info.cacheMissRailId != 0, Errors.InvalidDataSetId(dataSetId));
         require(info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
+        require(_isV1Rail(info.pdpRailId), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
 
         LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
     }
