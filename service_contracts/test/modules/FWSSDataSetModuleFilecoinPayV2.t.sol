@@ -591,23 +591,54 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
     }
 
-    function testTopUpCDNRevertsAfterPayerTerminatesFilecoinPayV2Rail() public {
+    function testTopUpCDNRevertsOnTerminatedFilecoinPayV2Rail() public {
         (uint256 dataSetId,) = _createCdnDataSet();
         uint256 token = uint256(uint160(address(mockUSDFC)));
         address fwss = address(pdpServiceWithPayments);
 
-        // both rails must be live, as on FilecoinPayV1, even when only the other one is topped up
         vm.prank(payer);
         filecoinPayV2.terminateRail(fwss, payer, filBeamBeneficiary, uint64(dataSetId), token);
-        vm.expectRevert(abi.encodeWithSelector(Errors.CDNPaymentAlreadyTerminated.selector, dataSetId));
+        vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
+        vm.prank(payer);
+        pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 1000, 0);
+        vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
+        vm.prank(payer);
+        pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 1000, 1000);
+
+        uint256 otherDataSetId = _create(serviceProvider, _payload(1, true));
+        uint256 otherCdnRailId = pdpServiceWithPayments.getDataSet(otherDataSetId).cdnRailId;
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(otherDataSetId), token);
+        vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
+        vm.prank(payer);
+        pdpServiceWithPayments.topUpCDNPaymentRails(otherDataSetId, 0, 1000);
+
+        // the cache-miss lock fails after the CDN lock, which rolls back with it
+        uint256 payerBalanceBefore = _usdfcBalance();
+        vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
+        vm.prank(payer);
+        pdpServiceWithPayments.topUpCDNPaymentRails(otherDataSetId, 1000, 1000);
+        assertEq(_rail(otherCdnRailId).available, DEFAULT_CDN_LOCKUP_AMOUNT);
+        assertEq(_usdfcBalance(), payerBalanceBefore);
+    }
+
+    function testTopUpCDNLocksLiveRailBesideTerminatedFilecoinPayV2Rail() public {
+        (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        uint256 token = uint256(uint160(address(mockUSDFC)));
+
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(
+            address(pdpServiceWithPayments), payer, filBeamBeneficiary, uint64(dataSetId), token
+        );
+        uint256 payerBalanceBefore = _usdfcBalance();
+
+        // FilecoinPayV2 checks only the rails the script locks on; the terminated one reports zero
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit CDNPaymentRailsToppedUp(dataSetId, 0, 0, 1000, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + 1000);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 0, 1000);
 
-        uint256 otherDataSetId = _create(serviceProvider, _payload(1, true));
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(otherDataSetId), token);
-        vm.expectRevert(abi.encodeWithSelector(Errors.CacheMissPaymentAlreadyTerminated.selector, otherDataSetId));
-        vm.prank(payer);
-        pdpServiceWithPayments.topUpCDNPaymentRails(otherDataSetId, 1000, 0);
+        assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + 1000);
+        assertEq(_usdfcBalance(), payerBalanceBefore - 1000);
     }
 }
