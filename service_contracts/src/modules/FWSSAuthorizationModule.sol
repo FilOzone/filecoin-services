@@ -25,6 +25,7 @@ import {
 import {LibRails} from "../lib/LibRails.sol";
 import {LibRailsV2} from "../lib/LibRailsV2.sol";
 import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
+import {PAY_VERSION_FILECOIN_PAY_V2, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {StoragePricing} from "../lib/StoragePricing.sol";
 import {FWSSEIP712} from "../lib/FWSSEIP712.sol";
 import {FWSSPDPVerifier} from "../lib/FWSSPDPVerifier.sol";
@@ -68,6 +69,11 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
     );
 
     event DataSetAuthorizerSet(uint256 indexed dataSetId, address indexed authorizer);
+
+    /// @notice Emitted when the payer tops up the lifecycle reserve.
+    /// @param amountAdded The increase applied: the low 96 bits of the requested amount
+    /// @param totalLifecycleReserve lifecycleReserveBalance after the top-up
+    event LifecycleReserveToppedUp(uint256 indexed dataSetId, uint256 amountAdded, uint256 totalLifecycleReserve);
 
     /// @notice Emitted when a service is terminated.
     /// @param approver The address that authorized termination: the payer, one of the payer's
@@ -312,6 +318,8 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
      * @notice Pre-funds the lifecycle reserve beyond the automatic target
      * @dev Useful before scheduling many piece removals or before terminating.
      *      Cannot be called after termination; FilecoinPay forbids raising lockupFixed on a terminated rail.
+     *      FilecoinPayV2 data sets revert with UnsupportedPayVersion: they pay one-time fees as they arise, so they
+     *      have no reserve to top up.
      * @param dataSetId The ID of the data set
      * @param amount Additional amount to add to the lifecycle reserve
      */
@@ -321,11 +329,15 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         require(payer != address(0), Errors.InvalidDataSetId(dataSetId));
         require(msg.sender == payer, Errors.CallerNotPayer(dataSetId, payer, msg.sender));
         require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        require(terms.payVersion != PAY_VERSION_FILECOIN_PAY_V2, Errors.UnsupportedPayVersion(terms.payVersion));
 
         uint256 pdpRailId = info.pdpRailId;
-        uint96 newBalance = info.lifecycleReserveBalance + uint96(amount);
+        uint96 increase = uint96(amount);
+        uint96 newBalance = info.lifecycleReserveBalance + increase;
         paymentContract.modifyRailLockup(pdpRailId, DEFAULT_LOCKUP_PERIOD, newBalance);
         info.lifecycleReserveBalance = newBalance;
+        emit LifecycleReserveToppedUp(dataSetId, increase, newBalance);
     }
 
     function requirePaymentNotTerminated(uint256 dataSetId) internal view {
