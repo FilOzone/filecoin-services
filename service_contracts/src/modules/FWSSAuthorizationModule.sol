@@ -156,6 +156,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 _addPendingFee(info.pendingOneTimePayments, fee),
                 info.lifecycleReserveBalance,
                 false,
+                terms.tokenDecimals,
                 paymentContract
             );
         } else {
@@ -299,6 +300,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 pending,
                 info.lifecycleReserveBalance,
                 immediateTermination,
+                _tokenDecimals(info),
                 paymentContract
             );
         }

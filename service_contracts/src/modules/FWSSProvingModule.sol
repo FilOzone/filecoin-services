@@ -222,7 +222,14 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         uint256 newRate = StoragePricing.calculateStorageRate(leafCount, terms);
         if (isV1) {
             LibStoragePayments.updatePaymentRates(
-                dataSetId, info, newRate, pending, info.lifecycleReserveBalance, false, paymentContract
+                dataSetId,
+                info,
+                newRate,
+                pending,
+                info.lifecycleReserveBalance,
+                false,
+                terms.tokenDecimals,
+                paymentContract
             );
         } else {
             // The rate may already be right, set by a later piecesAdded or kept by rounding. setRate settles first and
