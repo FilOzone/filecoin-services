@@ -31,8 +31,8 @@ contract StoragePricingTest is Test {
 
         // 1 << 35 leaves represent 127/128 TiB of raw data after Fr32 expansion is removed.
         uint256 oneTiBPaddedLeafCount = 1 << 35;
-        assertEq(StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, bytes32(0)), 30_098_017_939_814);
-        assertEq(StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, termsId), 30_098_017_939_814);
+        assertEq(StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, bytes32(0)), 47_323_495_370_370);
+        assertEq(StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, termsId), 47_323_495_370_370);
     }
 
     function test_sixDecimalTermsCombineMonthlyChargesBeforeEpochFloor() public {

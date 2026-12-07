@@ -4,7 +4,7 @@
 
 ### Pricing Model
 
-FilecoinWarmStorageService uses **immutable, owner-registered storage terms**. Each dataset selects a payment currency and storage price at creation and cannot switch terms afterward. The legacy terms are USDFC, 18 decimals, and 2.5 USDFC per TiB/month.
+FilecoinWarmStorageService uses **immutable, owner-registered storage terms**. Each dataset selects a payment currency and storage price at creation and cannot switch terms afterward. The default terms for fresh deployments are USDFC, 18 decimals, and 4 USDFC per TiB/month. Existing datasets keep their registered terms, and an already initialized legacy record retains its stored price during upgrades.
 
 Fixed fees, reserve amounts, and timing constants remain defined in [`service_contracts/src/lib/PriceListUSDFC.sol`](service_contracts/src/lib/PriceListUSDFC.sol). Fees and reserve amounts are scaled from 18-decimal units to the selected currency's precision, rounding down. The design assumes USD-stablecoin economics, but currency selection is the owner's responsibility; no stablecoin classification or exchange-rate conversion is enforced.
 
@@ -21,9 +21,9 @@ struct StorageTerms {
 }
 ```
 
-The owner calls `registerStorageTerms(terms)` to register or re-enable an ordinary definition, and `disableStorageTerms(id)` to stop new datasets selecting it. Definitions never change; disabling does not affect existing datasets, their payments, or lifecycle operations. Registration verifies token decimals and supports 0–18 decimals; the native currency uses address zero and 18 decimals. The minimum price is `ceil(2.5e18 / 10**(18 - tokenDecimals))`, so reducing the floor requires a contract change.
+The owner calls `registerStorageTerms(terms)` to register or re-enable an ordinary definition, and `disableStorageTerms(id)` to stop new datasets selecting it. Definitions never change; disabling does not affect existing datasets, their payments, or lifecycle operations. Registration verifies token decimals and supports 0–18 decimals; the native currency uses address zero and 18 decimals. The minimum price is `ceil(4e18 / 10**(18 - tokenDecimals))`, so reducing the floor requires a contract change.
 
-Record zero is an independent, immutable legacy definition `(USDFC, 18, bytes32(0), uint96(2.5e18))`, initialized during fresh deployment or the atomic storage-terms upgrade migration. It is not an alias or pointer to an ordinary record. Every ordinary definition, including the exact same legacy tuple, is identified by:
+Record zero is an independent, immutable legacy definition. On fresh deployment it is initialized as `(USDFC, 18, bytes32(0), uint96(4e18))`; during an upgrade, an already initialized record retains its existing price. It is not an alias or pointer to an ordinary record. Every ordinary definition, including the exact same legacy tuple, is identified by:
 
 ```solidity
 keccak256(abi.encode(
@@ -59,7 +59,7 @@ finalRate = floor((monthlyStorage + monthlyDatasetFee) / EPOCHS_PER_MONTH)
 
 Combining monthly charges before per-epoch division avoids separately truncating each component. A dataset with no pieces has zero streaming rate. This calculation applies uniformly to zero and nonzero terms IDs.
 
-**Precision note:** FilecoinPay rates are integer smallest-token units per epoch. The loss is less than one smallest unit per epoch, or less than 0.0864 tokens over 30 days for a six-decimal token at constant size. A nominal 1 TiB dataset priced at 2.5 with a 0.12 dataset fee streams 30 base units per epoch, or 2.592 tokens per 30 days, at six decimals. There is no fractional carry or rounding up.
+**Precision note:** FilecoinPay rates are integer smallest-token units per epoch. The loss is less than one smallest unit per epoch, or less than 0.0864 tokens over 30 days for a six-decimal token at constant size. A nominal 1 TiB dataset priced at 4 with a 0.12 dataset fee streams 47 base units per epoch, or 4.0608 tokens per 30 days, at six decimals. There is no fractional carry or rounding up.
 
 ### Operation Fees
 

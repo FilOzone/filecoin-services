@@ -47,7 +47,7 @@ contract StorageTermsCreationTest is FilecoinWarmStorageServiceFixture {
         termsModule = FWSSStorageTermsModule(address(pdpServiceWithPayments));
         token = new CreationSixDecimalToken();
         termsId = termsModule.registerStorageTerms(
-            StorageTerms({token: address(token), tokenDecimals: 6, salt: bytes32(0), pricePerTiBPerMonth: 2_500_000})
+            StorageTerms({token: address(token), tokenDecimals: 6, salt: bytes32(0), pricePerTiBPerMonth: 4_000_000})
         );
         _fund(IERC20(address(token)), 100e6);
         _fund(IERC20(address(mockUSDFC)), 100e18);
@@ -263,7 +263,7 @@ contract StorageTermsCreationTest is FilecoinWarmStorageServiceFixture {
     function testDisablingExactLegacyDefinitionLeavesBothZeroPayloadVariantsEnabled() public {
         bytes32 hashedLegacyId = termsModule.registerStorageTerms(
             StorageTerms({
-                token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32(0), pricePerTiBPerMonth: 2.5 ether
+                token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32(0), pricePerTiBPerMonth: 4 ether
             })
         );
         assertNotEq(hashedLegacyId, bytes32(0));
@@ -320,7 +320,7 @@ contract StorageTermsCreationTest is FilecoinWarmStorageServiceFixture {
         _create(_payload(termsId, 1, PAYER_KEY, true, true));
         bytes32 usdfcTerms = termsModule.registerStorageTerms(
             StorageTerms({
-                token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32(uint256(1)), pricePerTiBPerMonth: 3e18
+                token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32(uint256(1)), pricePerTiBPerMonth: 4 ether
             })
         );
         uint256 id = _create(_payload(usdfcTerms, 1, PAYER_KEY, true, true));

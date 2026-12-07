@@ -1,6 +1,6 @@
 # FWSS Pricing Rationale
 
-The durable record of the FilecoinWarmStorageService pricing schedule: why each fee exists, how it was derived, and how to re-derive it. Resolves [#468](https://github.com/FilOzone/filecoin-services/issues/468); supersedes the pre-GA pricing drafts.
+The durable record of the FilecoinWarmStorageService pricing schedule: why each fee exists, how it was derived, and how to re-derive it. The storage rate is 4 USDFC / TiB / month following [#696](https://github.com/FilOzone/filecoin-services/issues/696), reflecting higher FPv2 protocol fees and storage drive costs.
 
 The contract is the source of truth, not this document. List prices are `internal constant` literals in [`PriceListUSDFC.sol`](../service_contracts/src/lib/PriceListUSDFC.sol), and the live schedule is readable on-chain via `getPriceList()` on the view contract that FWSS reports through `viewContractAddress()`. This doc explains those numbers, it does not define them.
 
@@ -17,7 +17,7 @@ FWSS bills in two forms, both in USDFC (18 decimals), both through FilecoinPay r
 
 | Component | List price | Kind | Paid to | Constant |
 |---|---|---|---|---|
-| Storage | 2.50 USDFC / TiB / month | streaming | SP | `STORAGE_PRICE_PER_TIB_PER_MONTH` |
+| Storage | 4.00 USDFC / TiB / month | streaming | SP | `STORAGE_PRICE_PER_TIB_PER_MONTH` |
 | Proving (per data set) | 0.12 USDFC / month | streaming, additive | SP | `DATASET_FEE_PER_MONTH` |
 | Create data set | 0.025 USDFC | one-time | SP | `CREATE_DATA_SET_FEE` |
 | Add pieces | 0.008 + 0.003 x N USDFC | one-time, per call | SP | `ADD_PIECES_BASE_FEE`, `ADD_PIECES_PER_PIECE_FEE` |

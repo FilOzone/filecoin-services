@@ -595,7 +595,7 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
             mockPDPVerifier.createDataSet(PDPListener(address(pdpServiceWithPayments)), encodedCreateData);
         assertEq(dataSetId, 1, "Dataset should be created successfully");
 
-        // Prepare a large piece - 1 TiB would cost 2.5 USDFC/month, way more than client has
+        // Prepare a large piece - 1 TiB would cost 4 USDFC/month, way more than client has
         // height=35 means 2^35 leaves × 32 bytes = 1 TiB
         Cids.Cid[] memory largePieceData = new Cids.Cid[](1);
         largePieceData[0] = Cids.CommPv2FromDigest(0, 35, keccak256(abi.encodePacked("large_piece")));
@@ -673,7 +673,7 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         FilecoinPayV1.RailView memory railAfterAdd = payments.getRail(railId);
         uint256 rateAfterAdd = railAfterAdd.paymentRate;
 
-        // Rate should have increased (1 TiB costs ~2.5 USDFC/month, much more than minimum 0.06)
+        // Rate should have increased (1 TiB costs ~4 USDFC/month, much more than minimum 0.06)
         assertGt(rateAfterAdd, initialRate, "Rate should increase immediately after adding piece");
     }
 
@@ -3262,7 +3262,7 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         // Test the values returned by getServicePrice
         FWSSDataSetModule.ServicePricing memory pricing = pdpServiceWithPayments.getServicePrice();
 
-        assertEq(pricing.pricePerTiBPerMonthNoCDN, STORAGE_PRICE_PER_TIB_PER_MONTH, "No CDN price should be 2.5 USDFC");
+        assertEq(pricing.pricePerTiBPerMonthNoCDN, STORAGE_PRICE_PER_TIB_PER_MONTH, "No CDN price should be 4 USDFC");
         assertEq(pricing.pricePerTiBCdnEgress, CDN_EGRESS_PRICE_PER_TIB, "CDN egress price should be 7 USDFC per TiB");
         assertEq(
             pricing.pricePerTiBCacheMissEgress,
@@ -3284,16 +3284,16 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         (uint256 serviceFee, uint256 spPayment) = pdpServiceWithPayments.getEffectiveRates();
 
         uint256 decimals = 18; // MockUSDFC uses 18 decimals in tests
-        // Total is 2.5 USDFC with 18 decimals
-        uint256 expectedTotal = 25 * 10 ** (decimals - 1);
+        // Total is 4 USDFC with 18 decimals
+        uint256 expectedTotal = 4 * 10 ** decimals;
 
         // Test setup uses 0% commission
         uint256 expectedServiceFee = 0; // 0% commission
         uint256 expectedSpPayment = expectedTotal; // 100% goes to SP
 
         assertEq(serviceFee, expectedServiceFee, "Service fee should be 0 with 0% commission");
-        assertEq(spPayment, expectedSpPayment, "SP payment should be 2.5 * 10^18");
-        assertEq(serviceFee + spPayment, expectedTotal, "Total should equal 2.5 * 10^18");
+        assertEq(spPayment, expectedSpPayment, "SP payment should be 4 * 10^18");
+        assertEq(serviceFee + spPayment, expectedTotal, "Total should equal 4 * 10^18");
 
         // Verify the values are in expected range
         assert(serviceFee + spPayment < 10 ** 20); // Less than 10^20
