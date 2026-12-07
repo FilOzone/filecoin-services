@@ -97,12 +97,24 @@ contract FWSSFilBeamModule is FWSSStorage, FWSSFilecoinPayV2 {
         // Check if CDN service is configured
         require(dataSetHasCDNMetadataKey(dataSetId), Errors.FilBeamServiceNotConfigured(dataSetId));
 
-        // Check if cache miss and CDN rails are configured
-        require(info.cacheMissRailId != 0 && info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
-
-        paymentContract.topUpCDNRails(
-            dataSetId, info.cacheMissRailId, info.cdnRailId, cacheMissAmountToAdd, cdnAmountToAdd
-        );
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) {
+            filecoinPayV2.topUpCDNRails(
+                dataSetId,
+                terms.token,
+                info.payer,
+                info.payee,
+                filBeamBeneficiaryAddress,
+                cdnAmountToAdd,
+                cacheMissAmountToAdd
+            );
+        } else {
+            // Check if cache miss and CDN rails are configured
+            require(info.cacheMissRailId != 0 && info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
+            paymentContract.topUpCDNRails(
+                dataSetId, info.cacheMissRailId, info.cdnRailId, cacheMissAmountToAdd, cdnAmountToAdd
+            );
+        }
     }
 
     function terminateCDNService(uint256 dataSetId) external onlyFilBeamController {
