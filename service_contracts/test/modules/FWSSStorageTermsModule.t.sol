@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
+import {Errors} from "../../src/Errors.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
 import {FWSSOwnable} from "../../src/lib/FWSSOwnable.sol";
 import {LibStorageTerms} from "../../src/lib/LibStorageTerms.sol";
@@ -162,11 +163,7 @@ contract FWSSStorageTermsModuleTest is FilecoinWarmStorageServiceFixture {
     function testRejectsUnsupportedPayVersion() public {
         StorageTerms memory terms = _terms();
         terms.payVersion = PAY_VERSION_FILECOIN_PAY_V2 + 1;
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                FWSSStorageTermsModule.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2 + 1
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2 + 1));
         _module().registerStorageTerms(terms);
     }
 
