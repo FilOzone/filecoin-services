@@ -13,7 +13,7 @@ import {Errors} from "../../src/Errors.sol";
 import {ServiceProviderRegistryStorage} from "../../src/ServiceProviderRegistryStorage.sol";
 import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
 import {FWSSFilecoinPayV2} from "../../src/lib/FWSSFilecoinPayV2.sol";
-import {CDNPaymentRailsToppedUp} from "../../src/lib/LibRails.sol";
+import {CDNPaymentRailsToppedUpV2} from "../../src/lib/LibRailsV2.sol";
 import {LibRailsV2} from "../../src/lib/LibRailsV2.sol";
 import {
     CREATE_DATA_SET_FEE,
@@ -167,7 +167,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(created.length, 1, "one rail");
         assertEq(created[0], pdpRailId, "derived PDP rail id");
         for (uint256 i = 0; i < logs.length; i++) {
-            assertNotEq(logs[i].topics[0], CDNPaymentRailsToppedUp.selector, "no CDN top-up");
+            assertNotEq(logs[i].topics[0], CDNPaymentRailsToppedUpV2.selector, "no CDN top-up");
         }
 
         DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
@@ -199,13 +199,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         (string[] memory keys, string[] memory values) = _metadata(true);
 
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(
-            dataSetId,
-            DEFAULT_CDN_LOCKUP_AMOUNT,
-            DEFAULT_CDN_LOCKUP_AMOUNT,
-            DEFAULT_CACHE_MISS_LOCKUP_AMOUNT,
-            DEFAULT_CACHE_MISS_LOCKUP_AMOUNT
-        );
+        emit CDNPaymentRailsToppedUpV2(dataSetId, DEFAULT_CDN_LOCKUP_AMOUNT, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
         vm.expectEmit(address(pdpServiceWithPayments));
         emit FWSSDataSetModule.DataSetCreated(
             dataSetId, 1, pdpRailId, cacheMissRailId, cdnRailId, payer, serviceProvider, serviceProvider, keys, values
@@ -515,7 +509,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
             1
         );
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(dataSetId, cdnAmount, 0, cacheMissAmount, 0);
+        emit CDNPaymentRailsToppedUpV2(dataSetId, cdnAmount, cacheMissAmount);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, cdnAmount, cacheMissAmount);
 
@@ -527,13 +521,15 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
     function testTopUpCDNLocksOnlyNonZeroRailOnFilecoinPayV2() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
 
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit CDNPaymentRailsToppedUpV2(dataSetId, 1000, 0);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 1000, 0);
         assertEq(_rail(info.cdnRailId).available, DEFAULT_CDN_LOCKUP_AMOUNT + 1000);
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
 
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(dataSetId, 0, 0, 500, 0);
+        emit CDNPaymentRailsToppedUpV2(dataSetId, 0, 500);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 0, 500);
         assertEq(_rail(info.cdnRailId).available, DEFAULT_CDN_LOCKUP_AMOUNT + 1000);
@@ -545,7 +541,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         _settleFilBeam(dataSetId, 60000, 20000);
 
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(dataSetId, 10000, 0, 5000, 0);
+        emit CDNPaymentRailsToppedUpV2(dataSetId, 10000, 5000);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 10000, 5000);
 
@@ -635,7 +631,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
         // FilecoinPayV2 checks only the rails the script locks on
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(dataSetId, 0, 0, 1000, 0);
+        emit CDNPaymentRailsToppedUpV2(dataSetId, 0, 1000);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 0, 1000);
 

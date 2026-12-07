@@ -6,7 +6,6 @@ import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../Errors.sol";
-import {CDNPaymentRailsToppedUp} from "./LibRails.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CREATE_DATA_SET_FEE,
@@ -14,6 +13,12 @@ import {
     DEFAULT_CDN_LOCKUP_AMOUNT,
     TERMINATE_FEE
 } from "./PriceListUSDFC.sol";
+
+/// @notice CDN rail funds locked on FilecoinPayV2, at creation or on top-up.
+/// @param dataSetId The data set whose rails were funded
+/// @param cdnAmountAdded Amount locked on the CDN rail
+/// @param cacheMissAmountAdded Amount locked on the cache-miss rail
+event CDNPaymentRailsToppedUpV2(uint256 indexed dataSetId, uint256 cdnAmountAdded, uint256 cacheMissAmountAdded);
 
 /// @title LibRailsV2
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
@@ -72,7 +77,7 @@ library LibRailsV2 {
         if (hasCDN) {
             cacheMissRailId = railId(payer, payee, token, nonce);
             cdnRailId = railId(payer, filBeamBeneficiaryAddress, token, nonce);
-            emit CDNPaymentRailsToppedUp(dataSetId, cdnLockup, cdnLockup, cacheMissLockup, cacheMissLockup);
+            emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLockup, cacheMissLockup);
         }
     }
 
@@ -183,8 +188,7 @@ library LibRailsV2 {
         }
         payments.executeScript(NONE, script.build());
 
-        // Totals are 0: reading them back from FilecoinPayV2 would cost a call per rail
-        emit CDNPaymentRailsToppedUp(dataSetId, cdnLock, 0, cacheMissLock, 0);
+        emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLock, cacheMissLock);
     }
 
     /// @notice Derives the id of a rail this contract operates
