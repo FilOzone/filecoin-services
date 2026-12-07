@@ -6,7 +6,6 @@ import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {CDNPaymentRailsToppedUp, RailRateUpdated} from "./LibRails.sol";
-import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CREATE_DATA_SET_FEE,
@@ -122,34 +121,30 @@ library LibRailsV2 {
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
     /// @param info The data set's record, whose pdpRateLockup tracks the lock
+    /// @param token The rail's currency; address(0) is native FIL
     /// @param newRate The rail's new rate per epoch
     /// @param fee The one-time fee to pay
     function setPdpRate(
         FilecoinPayV2 payments,
         uint256 dataSetId,
         FWSSStorage.DataSetInfo storage info,
+        address token,
         uint256 newRate,
         uint256 fee
     ) internal {
         require(newRate <= type(uint88).max, RateTooLarge(newRate));
         uint256 oldLockup = info.pdpRateLockup;
         uint256 newLockup = rateLockup(newRate);
-        // Lock and unlock cancel out, so the script carries only their difference.
-        uint256 lockAmount;
-        uint256 unlockAmount;
-        if (newLockup + fee > oldLockup) {
-            lockAmount = newLockup + fee - oldLockup;
-        } else {
-            unlockAmount = oldLockup - newLockup - fee;
-        }
-        address token = LibStorageTerms.getRecord(info.storageTermsId).token;
-        uint64 nonce = pdpRailNonce(dataSetId);
 
         // ScriptBuilder grows at the free-memory pointer, so nothing may allocate between newScript() and build().
-        ScriptBuilder script =
-            newScript().setToken(token).setRail(info.payer, info.payee, nonce).setRate(uint88(newRate));
-        if (unlockAmount != 0) script = script.unlock(uint128(unlockAmount));
-        if (lockAmount != 0) script = script.lock(uint128(lockAmount));
+        ScriptBuilder script = newScript().setToken(token).setRail(info.payer, info.payee, pdpRailNonce(dataSetId))
+            .setRate(uint88(newRate));
+        // Lock and unlock cancel out, so the script carries only their difference.
+        if (newLockup + fee > oldLockup) {
+            script = script.lock(uint128(newLockup + fee - oldLockup));
+        } else if (newLockup + fee < oldLockup) {
+            script = script.unlock(uint128(oldLockup - newLockup - fee));
+        }
         if (fee != 0) script = script.disburse(uint128(fee));
         payments.executeScript(NONE, script.build());
         info.pdpRateLockup = newLockup;

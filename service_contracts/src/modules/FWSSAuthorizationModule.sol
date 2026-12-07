@@ -140,11 +140,12 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             dataSetId, payer, info.clientDataSetId, pieceData, nonce, metadataKeys, metadataValues, signature
         );
 
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
         uint256 fee = StoragePricing.scaleAmount(
-            ADD_PIECES_BASE_FEE + pieceData.length * ADD_PIECES_PER_PIECE_FEE, _tokenDecimals(info)
+            ADD_PIECES_BASE_FEE + pieceData.length * ADD_PIECES_PER_PIECE_FEE, terms.tokenDecimals
         );
         uint256 currentLeafCount = IPDPVerifier(pdpVerifierAddress).getDataSetLeafCount(dataSetId);
-        uint256 newRate = StoragePricing.calculateStorageRate(currentLeafCount, info.storageTermsId);
+        uint256 newRate = StoragePricing.calculateStorageRate(currentLeafCount, terms);
 
         // Validate lockup for the new data set size (fail-fast if client has insufficient funds)
         if (_isV1Rail(info.pdpRailId)) {
@@ -158,7 +159,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 paymentContract
             );
         } else {
-            filecoinPayV2.setPdpRate(dataSetId, info, newRate, fee);
+            filecoinPayV2.setPdpRate(dataSetId, info, terms.token, newRate, fee);
         }
 
         if (metadataOmitted) {
