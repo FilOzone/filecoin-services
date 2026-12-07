@@ -550,7 +550,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         _assertHeld(0);
     }
 
-    function testSettleRailCallback_TerminationRefundsHeldPayment() public {
+    function testSettleRailCallback_PayerTerminationForfeitsHeldPayment() public {
         _startProving();
         _createRail(DEPOSIT, true);
         _prove(0);
@@ -558,20 +558,26 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 midPeriod = _deadline(0) + maxProvingPeriod / 2;
         vm.roll(midPeriod);
 
+        uint256 provenPayment = maxProvingPeriod * RATE;
+        uint256 heldPayment = (midPeriod - _deadline(0)) * RATE;
+        uint256 payeeBefore = _payeeBalance();
         uint256 payerBefore = _payerBalance();
+
+        _expectSettled(dataSetId, railId, activationEpoch, midPeriod, provenPayment, 0, heldPayment);
         vm.prank(client);
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "termination pays the proven period");
+        // the payer's termination then forfeits everything left on the rail to the payee
         assertEq(
-            _payerBalance(),
-            payerBefore + _locked() + (midPeriod - _deadline(0)) * RATE,
-            "termination returns the reserve and the held payment"
+            _payeeBalance() - payeeBefore,
+            provenPayment + heldPayment + _locked(),
+            "the payee gets the proven period, the held payment and the reserve"
         );
+        assertEq(_payerBalance(), payerBefore, "the payer gets nothing back");
         assertEq(_available(), 0);
     }
 
-    function testSettleRailCallback_TerminationRefundsPreviouslyHeldPayment() public {
+    function testSettleRailCallback_PayerTerminationForfeitsPreviouslyHeldPayment() public {
         _startProving();
         _createRail(DEPOSIT, true);
         _prove(0);
@@ -584,15 +590,47 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
 
         uint256 midPeriod = _deadline(0) + maxProvingPeriod / 2;
         vm.roll(midPeriod);
+
+        uint256 heldPayment = (midPeriod - _deadline(0)) * RATE; // held earlier plus the new accrual, period 1 open
+        uint256 payeeBefore = _payeeBalance();
         uint256 payerBefore = _payerBalance();
+
+        _expectSettled(dataSetId, railId, quarter, midPeriod, 0, 0, heldPayment);
         vm.prank(client);
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "termination pays nothing for the open period");
+        // the payer's termination then forfeits everything left on the rail to the payee
         assertEq(
-            _payerBalance(),
-            payerBefore + _locked() + (midPeriod - _deadline(0)) * RATE,
-            "termination returns the reserve, the earlier held payment and the new accrual"
+            _payeeBalance() - payeeBefore, heldPayment + _locked(), "the payee gets the held payment and the reserve"
+        );
+        assertEq(_payerBalance(), payerBefore, "the payer gets nothing back");
+        assertEq(_available(), 0);
+    }
+
+    function testSettleRailCallback_OperatorTerminationRefundsHeldPayment() public {
+        _startProving();
+        _createRail(DEPOSIT, true);
+        _prove(0);
+        _openPeriod(1);
+        uint256 midPeriod = _deadline(0) + maxProvingPeriod / 2;
+        vm.roll(midPeriod);
+
+        uint256 provenPayment = maxProvingPeriod * RATE; // period 0, proven
+        uint256 heldPayment = (midPeriod - _deadline(0)) * RATE; // period 1 so far, still open
+        uint256 payeeBefore = _payeeBalance();
+        uint256 payerBefore = _payerBalance();
+
+        // the callback pays the proven period and holds the open one rather than refunding it
+        _expectSettled(dataSetId, railId, activationEpoch, midPeriod, provenPayment, 0, heldPayment);
+        vm.prank(address(pdpServiceWithPayments));
+        filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
+
+        // the operator's termination then returns everything left on the rail to the payer
+        assertEq(_payeeBalance() - payeeBefore, provenPayment, "the payee gets the proven period only");
+        assertEq(
+            _payerBalance() - payerBefore,
+            heldPayment + _locked(),
+            "the payer gets the held payment and the reserve back"
         );
         assertEq(_available(), 0);
     }
