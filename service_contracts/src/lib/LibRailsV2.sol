@@ -2,7 +2,6 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
-import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
@@ -184,21 +183,8 @@ library LibRailsV2 {
         }
         payments.executeScript(NONE, script.build());
 
-        emit CDNPaymentRailsToppedUp(
-            dataSetId,
-            cdnLock,
-            available(payments, railId(payer, filBeamBeneficiaryAddress, token, nonce)),
-            cacheMissLock,
-            available(payments, railId(payer, payee, token, nonce))
-        );
-    }
-
-    /// @notice Reads a rail's available balance from FilecoinPayV2's storage
-    /// @param payments The FilecoinPayV2 contract instance
-    /// @param id The FilecoinPayV2 rail id
-    /// @return The rail's available balance, zero once the rail is terminated
-    function available(FilecoinPayV2 payments, uint256 id) internal view returns (uint256) {
-        return RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(id)).available;
+        // Totals are 0: reading them back from FilecoinPayV2 would cost a call per rail
+        emit CDNPaymentRailsToppedUp(dataSetId, cdnLock, 0, cacheMissLock, 0);
     }
 
     /// @notice Derives the id of a rail this contract operates

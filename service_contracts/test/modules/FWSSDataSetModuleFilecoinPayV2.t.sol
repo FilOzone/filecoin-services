@@ -515,13 +515,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
             1
         );
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(
-            dataSetId,
-            cdnAmount,
-            DEFAULT_CDN_LOCKUP_AMOUNT + cdnAmount,
-            cacheMissAmount,
-            DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + cacheMissAmount
-        );
+        emit CDNPaymentRailsToppedUp(dataSetId, cdnAmount, 0, cacheMissAmount, 0);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, cdnAmount, cacheMissAmount);
 
@@ -539,27 +533,19 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
 
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(
-            dataSetId, 0, DEFAULT_CDN_LOCKUP_AMOUNT + 1000, 500, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + 500
-        );
+        emit CDNPaymentRailsToppedUp(dataSetId, 0, 0, 500, 0);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 0, 500);
         assertEq(_rail(info.cdnRailId).available, DEFAULT_CDN_LOCKUP_AMOUNT + 1000);
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + 500);
     }
 
-    function testTopUpCDNTotalsFollowFilecoinPayV2RailAfterSettlement() public {
+    function testTopUpCDNLocksOnSettledFilecoinPayV2Rails() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
         _settleFilBeam(dataSetId, 60000, 20000);
 
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(
-            dataSetId,
-            10000,
-            DEFAULT_CDN_LOCKUP_AMOUNT - 60000 + 10000,
-            5000,
-            DEFAULT_CACHE_MISS_LOCKUP_AMOUNT - 20000 + 5000
-        );
+        emit CDNPaymentRailsToppedUp(dataSetId, 10000, 0, 5000, 0);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 10000, 5000);
 
@@ -647,9 +633,9 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         );
         uint256 payerBalanceBefore = _usdfcBalance();
 
-        // FilecoinPayV2 checks only the rails the script locks on; the terminated one reports zero
+        // FilecoinPayV2 checks only the rails the script locks on
         vm.expectEmit(address(pdpServiceWithPayments));
-        emit CDNPaymentRailsToppedUp(dataSetId, 0, 0, 1000, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + 1000);
+        emit CDNPaymentRailsToppedUp(dataSetId, 0, 0, 1000, 0);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 0, 1000);
 
