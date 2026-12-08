@@ -155,11 +155,12 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             dataSetId, payer, info.clientDataSetId, pieceData, nonce, metadataKeys, metadataValues, signature
         );
 
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
         uint256 fee = StoragePricing.scaleAmount(
-            ADD_PIECES_BASE_FEE + pieceData.length * ADD_PIECES_PER_PIECE_FEE, _tokenDecimals(info)
+            ADD_PIECES_BASE_FEE + pieceData.length * ADD_PIECES_PER_PIECE_FEE, terms.tokenDecimals
         );
         uint256 currentLeafCount = IPDPVerifier(pdpVerifierAddress).getDataSetLeafCount(dataSetId);
-        uint256 newRate = StoragePricing.calculateStorageRate(currentLeafCount, info.storageTermsId);
+        uint256 newRate = StoragePricing.calculateStorageRate(currentLeafCount, terms);
 
         // Validate lockup for the new data set size (fail-fast if client has insufficient funds)
         if (_isV1Rail(info.pdpRailId)) {
@@ -170,10 +171,11 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 _addPendingFee(info.pendingOneTimePayments, fee),
                 info.lifecycleReserveBalance,
                 false,
+                terms.tokenDecimals,
                 paymentContract
             );
         } else {
-            filecoinPayV2.setPdpRate(dataSetId, info, newRate, fee);
+            filecoinPayV2.setPdpRate(dataSetId, info, terms.token, newRate, fee);
         }
 
         if (metadataOmitted) {
@@ -245,13 +247,12 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         // Verify the signature
         verifySchedulePieceRemovalsSignature(dataSetId, payer, info.clientDataSetId, pieceIds, signature);
 
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        uint256 fee = StoragePricing.scaleAmount(SCHEDULE_PIECE_REMOVALS_FEE, terms.tokenDecimals);
         if (_isV1Rail(info.pdpRailId)) {
-            uint96 newPending = _addPendingFee(
-                info.pendingOneTimePayments,
-                StoragePricing.scaleAmount(SCHEDULE_PIECE_REMOVALS_FEE, _tokenDecimals(info))
-            );
+            uint96 newPending = _addPendingFee(info.pendingOneTimePayments, fee);
             info.lifecycleReserveBalance = paymentContract.replenishReserveIfNeeded(
-                info.pdpRailId, info.pdpEndEpoch, info.lifecycleReserveBalance, newPending, _tokenDecimals(info)
+                info.pdpRailId, info.pdpEndEpoch, info.lifecycleReserveBalance, newPending, terms.tokenDecimals
             );
             info.pendingOneTimePayments = newPending;
         } else {
@@ -259,13 +260,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
 
             // FilecoinPayV2 lets FWSS take the fee from the payer's balance now, so it never waits in the reserve.
-            filecoinPayV2.chargeOnPdpRail(
-                dataSetId,
-                LibStorageTerms.getRecord(info.storageTermsId).token,
-                payer,
-                info.payee,
-                StoragePricing.scaleAmount(SCHEDULE_PIECE_REMOVALS_FEE, _tokenDecimals(info))
-            );
+            filecoinPayV2.chargeOnPdpRail(dataSetId, terms.token, payer, info.payee, fee);
         }
 
         // piecesAdded may flush the fee before PDPVerifier drops these pieces, so pending alone cannot signal the
@@ -350,6 +345,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 pending,
                 info.lifecycleReserveBalance,
                 immediateTermination,
+                _tokenDecimals(info),
                 paymentContract
             );
         }

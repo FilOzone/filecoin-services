@@ -17,6 +17,8 @@ import {LibProving} from "../lib/LibProving.sol";
 import {LibRailsV2} from "../lib/LibRailsV2.sol";
 import {LibServiceLifecycleGuards} from "../lib/LibServiceLifecycleGuards.sol";
 import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
+import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
+import {StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {StoragePricing} from "../lib/StoragePricing.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 
@@ -235,17 +237,25 @@ contract FWSSProvingModule is
         // FilecoinPayV2 data sets pay their fees as they arise, so only removals leave the rate to update.
         if (!hadRemovals && pending == 0) return;
 
-        uint256 newRate = StoragePricing.calculateStorageRate(leafCount, info.storageTermsId);
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        uint256 newRate = StoragePricing.calculateStorageRate(leafCount, terms);
         if (isV1) {
             LibStoragePayments.updatePaymentRates(
-                dataSetId, info, newRate, pending, info.lifecycleReserveBalance, false, paymentContract
+                dataSetId,
+                info,
+                newRate,
+                pending,
+                info.lifecycleReserveBalance,
+                false,
+                terms.tokenDecimals,
+                paymentContract
             );
         } else if (info.pdpEndEpoch == 0) {
             // A terminated FilecoinPayV2 rail is gone and has no rate left to update.
             // The rate may already be right, set by a later piecesAdded or kept by rounding. setRate settles first and
             // reverts for a payer who is behind, which an unchanged rate must not do, as on FilecoinPayV1.
             if (LibRailsV2.rateLockup(newRate) == info.pdpRateLockup) return;
-            filecoinPayV2.setPdpRate(dataSetId, info, newRate, 0);
+            filecoinPayV2.setPdpRate(dataSetId, info, terms.token, newRate, 0);
         }
     }
 
