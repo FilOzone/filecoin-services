@@ -11,7 +11,6 @@ import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 import {FWSSFilecoinPayV2} from "../lib/FWSSFilecoinPayV2.sol";
-import {PAY_VERSION_FILECOIN_PAY_V2} from "../lib/StorageTerms.sol";
 
 /// @title FWSSFilBeamModule
 /// @notice Manages FWSS CDN payment rails and the FilBeam controller.
