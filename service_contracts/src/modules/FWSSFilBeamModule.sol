@@ -117,6 +117,12 @@ contract FWSSFilBeamModule is FWSSStorage, FWSSFilecoinPayV2 {
         }
     }
 
+    /**
+     * @notice Terminates the CDN payment rails and removes the withCDN metadata
+     * @dev Only callable by FilCDN (Operator) contract. FilecoinPayV1 rails keep their lockup period for FilBeam to
+     * settle; FilecoinPayV2 rails end at once and return their locked balance to the payer.
+     * @param dataSetId The ID of the data set
+     */
     function terminateCDNService(uint256 dataSetId) external onlyFilBeamController {
         // Check if CDN service is configured
         require(deleteCDNMetadataKey(dataSetMetadataKeys[dataSetId]), Errors.FilBeamServiceNotConfigured(dataSetId));
@@ -127,7 +133,12 @@ contract FWSSFilBeamModule is FWSSStorage, FWSSFilecoinPayV2 {
         require(info.cacheMissRailId != 0, Errors.InvalidDataSetId(dataSetId));
         require(info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
 
-        LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) {
+            filecoinPayV2.terminateCDNRails(dataSetId, terms.token, info.payer, info.payee, filBeamBeneficiaryAddress);
+        } else {
+            LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
+        }
     }
 
     function transferFilBeamController(address newController) external onlyFilBeamController {

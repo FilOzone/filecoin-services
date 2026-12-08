@@ -13,6 +13,8 @@ import {Errors} from "../../src/Errors.sol";
 import {ServiceProviderRegistryStorage} from "../../src/ServiceProviderRegistryStorage.sol";
 import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
 import {FWSSFilecoinPayV2} from "../../src/lib/FWSSFilecoinPayV2.sol";
+import {DATA_SET_METADATA_SLOT} from "../../src/lib/FilecoinWarmStorageServiceLayout.sol";
+import {CDNServiceTerminated} from "../../src/lib/LibRails.sol";
 import {CDNPaymentRailsToppedUpV2} from "../../src/lib/LibRailsV2.sol";
 import {LibRailsV2} from "../../src/lib/LibRailsV2.sol";
 import {
@@ -637,5 +639,189 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + 1000);
         assertEq(_usdfcBalance(), payerBalanceBefore - 1000);
+    }
+
+    /// @dev The getter reads the value only while the key is listed, so the value is read from its slot.
+    function _withCDNValue(uint256 dataSetId) private view returns (bytes32) {
+        bytes32 dataSetSlot = keccak256(abi.encode(dataSetId, DATA_SET_METADATA_SLOT));
+        return vm.load(address(pdpServiceWithPayments), keccak256(abi.encodePacked("withCDN", dataSetSlot)));
+    }
+
+    function _assertCDNMetadataRemoved(uint256 dataSetId) private view {
+        (bool exists,) = pdpServiceWithPayments.getDataSetMetadata(dataSetId, "withCDN");
+        assertFalse(exists, "withCDN key removed");
+        assertEq(_withCDNValue(dataSetId), bytes32(0), "withCDN value removed");
+    }
+
+    function testTerminateCDNServiceTerminatesBothRailsOnFilecoinPayV2() public {
+        (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        uint256 token = uint256(uint160(address(mockUSDFC)));
+        address fwss = address(pdpServiceWithPayments);
+        assertNotEq(_withCDNValue(dataSetId), bytes32(0), "withCDN value stored");
+        vm.roll(block.number + 10);
+        uint256 payerBalanceBefore = _usdfcBalance();
+        uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
+        uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
+
+        vm.expectCall(
+            address(filecoinPayV2),
+            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, serviceProvider, uint64(dataSetId), token)),
+            1
+        );
+        vm.expectCall(
+            address(filecoinPayV2),
+            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, filBeamBeneficiary, uint64(dataSetId), token)),
+            1
+        );
+        vm.expectCall(address(payments), abi.encodePacked(payments.terminateRail.selector), 0);
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+
+        assertEq(filecoinPayV2.extsload(bytes32(info.cacheMissRailId)), bytes32(0), "cache-miss rail deleted");
+        assertEq(filecoinPayV2.extsload(bytes32(info.cdnRailId)), bytes32(0), "CDN rail deleted");
+        assertEq(_rail(info.pdpRailId).available, TERMINATE_FEE, "PDP rail untouched");
+        assertEq(
+            _usdfcBalance(),
+            payerBalanceBefore + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + DEFAULT_CDN_LOCKUP_AMOUNT,
+            "locks return to the payer"
+        );
+        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore);
+        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore);
+        _assertCDNMetadataRemoved(dataSetId);
+
+        DataSetInfoView memory infoAfter = pdpServiceWithPayments.getDataSet(dataSetId);
+        assertEq(infoAfter.cacheMissRailId, info.cacheMissRailId, "rail ids stay recorded");
+        assertEq(infoAfter.cdnRailId, info.cdnRailId, "rail ids stay recorded");
+
+        vm.expectRevert(abi.encodeWithSelector(Errors.FilBeamServiceNotConfigured.selector, dataSetId));
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+    }
+
+    function testTerminateCDNServiceSkipsCacheMissRailThePayerTerminated() public {
+        (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        uint256 token = uint256(uint160(address(mockUSDFC)));
+        address fwss = address(pdpServiceWithPayments);
+
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(dataSetId), token);
+        uint256 payerBalanceBefore = _usdfcBalance();
+        uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
+        uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
+
+        vm.expectCall(
+            address(filecoinPayV2),
+            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, filBeamBeneficiary, uint64(dataSetId), token)),
+            1
+        );
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+
+        assertEq(filecoinPayV2.extsload(bytes32(info.cdnRailId)), bytes32(0), "CDN rail deleted");
+        assertEq(_usdfcBalance(), payerBalanceBefore + DEFAULT_CDN_LOCKUP_AMOUNT, "CDN lock returns to the payer");
+        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore);
+        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore);
+        _assertCDNMetadataRemoved(dataSetId);
+    }
+
+    function testTerminateCDNServiceSkipsCdnRailThePayerTerminated() public {
+        (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        uint256 token = uint256(uint160(address(mockUSDFC)));
+        address fwss = address(pdpServiceWithPayments);
+
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(fwss, payer, filBeamBeneficiary, uint64(dataSetId), token);
+        uint256 payerBalanceBefore = _usdfcBalance();
+        uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
+        uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
+
+        vm.expectCall(
+            address(filecoinPayV2),
+            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, serviceProvider, uint64(dataSetId), token)),
+            1
+        );
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+
+        assertEq(filecoinPayV2.extsload(bytes32(info.cacheMissRailId)), bytes32(0), "cache-miss rail deleted");
+        assertEq(
+            _usdfcBalance(),
+            payerBalanceBefore + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT,
+            "cache-miss lock returns to the payer"
+        );
+        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore);
+        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore);
+        _assertCDNMetadataRemoved(dataSetId);
+    }
+
+    function testTerminateCDNServiceSucceedsWhenPayerTerminatedBothRails() public {
+        (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        uint256 token = uint256(uint160(address(mockUSDFC)));
+        address fwss = address(pdpServiceWithPayments);
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(dataSetId), token);
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(fwss, payer, filBeamBeneficiary, uint64(dataSetId), token);
+
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+
+        _assertCDNMetadataRemoved(dataSetId);
+    }
+
+    function testTerminateCDNServiceRevertsWithoutCDNOnFilecoinPayV2() public {
+        _fundV2Payer(payer, 10e18);
+        uint256 dataSetId = _create(serviceProvider, _payload(0, false));
+
+        vm.expectRevert(abi.encodeWithSelector(Errors.FilBeamServiceNotConfigured.selector, dataSetId));
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+    }
+
+    function testTerminateCDNServiceRevertsForNonControllerOnFilecoinPayV2() public {
+        (uint256 dataSetId,) = _createCdnDataSet();
+
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(Errors.OnlyFilBeamControllerAllowed.selector, filBeamController, payer));
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+    }
+
+    function testSettleFilBeamRevertsAfterTerminateCDNServiceOnFilecoinPayV2() public {
+        (uint256 dataSetId,) = _createCdnDataSet();
+        uint256 cdnAmount = 50000;
+        uint256 cacheMissAmount = 25000;
+        uint256 payerBalanceBefore = _usdfcBalance();
+        uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
+        uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
+
+        _settleFilBeam(dataSetId, cdnAmount, cacheMissAmount);
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+
+        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore + cdnAmount);
+        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore + cacheMissAmount);
+        assertEq(
+            _usdfcBalance(),
+            payerBalanceBefore + DEFAULT_CDN_LOCKUP_AMOUNT - cdnAmount + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT
+                - cacheMissAmount,
+            "what FilBeam did not settle returns to the payer"
+        );
+
+        // Unlike FilecoinPayV1, termination leaves no settle window: the rails are gone
+        vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
+        _settleFilBeam(dataSetId, cdnAmount, 0);
+        vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
+        _settleFilBeam(dataSetId, 0, cacheMissAmount);
+
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)"))), 0);
+        _settleFilBeam(dataSetId, 0, 0);
     }
 }
