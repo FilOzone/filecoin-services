@@ -41,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   When the settlement advances no epoch, FWSS pays the payment an earlier callback held to the payee if its period is proven, returns it otherwise, and emits `PDPPaymentSettled`.
   It emits `PDPPaymentTerminated`.
   `terminateService` by the service provider without a signature or for a data set with CDN rails reverts with `UnsupportedPayVersion` on FilecoinPayV2 data sets, unless the payer already ended the rail.
-  The abandonment path of `dataSetDeleted` and `terminateCDNService` revert with `UnsupportedPayVersion` on FilecoinPayV2 data sets.
+  The abandonment path of `dataSetDeleted` reverts with `UnsupportedPayVersion` on FilecoinPayV2 data sets.
   After the termination, adding pieces, scheduling piece removals and proofs revert, including a proof in the termination block.
 - FWSS implements FilecoinPayV2's `IRailTermination.payerTerminatedRail`, which FilecoinPayV2 calls when the payer terminates a PDP rail directly.
   It records the data set as ended at the current block and emits `PDPPaymentTerminated`, without `ServiceTerminated`; a repeated call or an unknown rail changes nothing.

@@ -313,7 +313,7 @@ That proof earns nothing, and adding pieces or scheduling removals reverts with 
 FWSS pays the payee the rail's whole balance, then terminates the rail while its `settleRail` callback pays out the payment accrued since the last settlement without checking proofs.
 It emits `PDPPaymentTerminated` and `ServiceTerminated`, and the terminate fee is not charged on top.
 `dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set with CDN rails, whose teardown is not designed yet.
-The abandonment path of `dataSetDeleted` and `terminateCDNService` revert with `UnsupportedPayVersion` until those flows support FilecoinPayV2.
+The abandonment path of `dataSetDeleted` reverts with `UnsupportedPayVersion` until it supports FilecoinPayV2.
 
 ### Dataset Deletion Requirements
 

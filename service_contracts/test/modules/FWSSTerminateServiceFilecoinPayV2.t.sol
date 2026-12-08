@@ -318,14 +318,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
     }
 
-    function testTerminateCDNServiceReverts() public {
-        uint256 cdnDataSetId = _create(true);
-
-        vm.prank(filBeamController);
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
-        pdpServiceWithPayments.terminateCDNService(cdnDataSetId);
-    }
-
     function testConsentRefundsWhatTheCloseWouldHoldWhenTheUnlockLetsSettlementAdvance() public {
         _startProving();
         vm.roll(createdAt + 100);
