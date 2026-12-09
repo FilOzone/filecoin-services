@@ -4,8 +4,6 @@ pragma solidity 0.8.37;
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {Errors} from "../Errors.sol";
 import {LibRails} from "./LibRails.sol";
-import {LibStorageTerms} from "./LibStorageTerms.sol";
-import {StorageTermsRecord} from "./StorageTerms.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 
 /// @title LibStoragePayments
@@ -26,6 +24,7 @@ library LibStoragePayments {
     }
 
     /// @notice Updates a data set's storage payment rate and reserve balance.
+    /// @param tokenDecimals The precision of the data set's storage terms token.
     /// @param payments The FilecoinPay contract holding the data set's payment rails.
     function updatePaymentRates(
         uint256 dataSetId,
@@ -34,11 +33,11 @@ library LibStoragePayments {
         uint96 pending,
         uint96 reserveBalance,
         bool immediateTermination,
+        uint8 tokenDecimals,
         FilecoinPayV1 payments
     ) internal {
         uint256 pdpRailId = info.pdpRailId;
         require(pdpRailId != 0, Errors.NoPDPPaymentRail(dataSetId));
-        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
         info.lifecycleReserveBalance = payments.updateStorageRates(
             dataSetId,
             pdpRailId,
@@ -47,7 +46,7 @@ library LibStoragePayments {
             reserveBalance,
             info.pdpEndEpoch,
             immediateTermination,
-            terms.tokenDecimals
+            tokenDecimals
         );
         info.pendingOneTimePayments = 0;
     }

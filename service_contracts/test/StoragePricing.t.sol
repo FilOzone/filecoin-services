@@ -32,8 +32,14 @@ contract StoragePricingTest is Test {
 
         // 1 << 35 leaves represent 127/128 TiB of raw data after Fr32 expansion is removed.
         uint256 oneTiBPaddedLeafCount = 1 << 35;
-        assertEq(StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, bytes32(0)), 30_098_017_939_814);
-        assertEq(StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, termsId), 30_098_017_939_814);
+        assertEq(
+            StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, LibStorageTerms.getRecord(bytes32(0))),
+            30_098_017_939_814
+        );
+        assertEq(
+            StoragePricing.calculateStorageRate(oneTiBPaddedLeafCount, LibStorageTerms.getRecord(termsId)),
+            30_098_017_939_814
+        );
     }
 
     function test_sixDecimalTermsCombineMonthlyChargesBeforeEpochFloor() public {
@@ -45,10 +51,11 @@ contract StoragePricingTest is Test {
         vm.store(address(this), bytes32(uint256(recordSlot) + 1), bytes32(0));
         vm.store(address(this), bytes32(uint256(recordSlot) + 2), bytes32(uint256(2_500_000)));
 
-        assertEq(StoragePricing.calculateStorageRate(1 << 35, termsId), 30);
+        assertEq(StoragePricing.calculateStorageRate(1 << 35, LibStorageTerms.getRecord(termsId)), 30);
     }
 
-    function test_zeroLeavesHaveNoRate() public view {
-        assertEq(StoragePricing.calculateStorageRate(0, bytes32(0)), 0);
+    function test_zeroLeavesHaveNoRate() public {
+        LibStorageTerms.initialize(address(0xBEEF));
+        assertEq(StoragePricing.calculateStorageRate(0, LibStorageTerms.getRecord(bytes32(0))), 0);
     }
 }
