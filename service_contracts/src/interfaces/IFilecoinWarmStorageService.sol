@@ -37,6 +37,7 @@ interface IFilecoinWarmStorageService is
         uint256 cacheMissAmountAdded,
         uint256 totalCacheMissLockup
     );
+    event CDNPaymentRailsToppedUpV2(uint256 indexed dataSetId, uint256 cdnAmountAdded, uint256 cacheMissAmountAdded);
     event CDNServiceTerminated(
         address indexed caller, uint256 indexed dataSetId, uint256 cacheMissRailId, uint256 cdnRailId
     );
