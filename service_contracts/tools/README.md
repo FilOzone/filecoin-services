@@ -279,9 +279,57 @@ forge 1.7.1 does not unlock the keystore for a dry run.
 cast reads `ETH_PASSWORD` as `--password-file` and rejects it without `--keystore`.
 The announce script runs its own reads without either.
 
-Broadcasting on Filecoin: always pass `--skip-simulation`. Without it forge sets each gas limit from its local EVM simulation, and FEVM gas is not EVM gas: Lotus rejects the deploys (`'GasLimit' field cannot be less than the cost of storing a message on chain`), and the execute transaction mines and reverts out of gas. With it, forge asks the node to estimate gas. Receipts can arrive late on 30-second blocks, so add `--retries 10` and rerun with `--resume` when forge reports an empty receipt or a dropped transaction. The deploy script records `deployments.json` during the simulation, before forge sends anything, so a broadcast that fails (unfunded key, dropped transactions) leaves records whose addresses have no code. It refuses `--broadcast` without a wallet before recording anything: forge would sign as its default sender, whose addresses forge's own simulation occupies. `--resume` sends the saved transactions to exactly those addresses without rerunning the script; a plain rerun notices the missing code and deploys again, overwriting the records. `--resume` only recovers transactions the node rejected or dropped. When a transaction mined and reverted, its nonce is spent and its address stays empty, so forge stops with `EOA nonce changed unexpectedly`; rerun without `--resume`. Keep `--skip-simulation` on `--resume` too, so forge asks the node for each gas limit again. Verification: `--verify --verifier blockscout --verifier-url <api>` runs with the broadcast (`https://filecoin-testnet.blockscout.com/api/` on Calibration); run `forge script ... --resume --verify --verifier sourcify` for Sourcify, and `tools/verify-contracts.sh`'s `filfox-verifier` for Filfox. The dispatcher is raw bytecode with no source to verify; forge skips it.
+Broadcasting on Filecoin: always pass `--skip-simulation`. Without it forge sets each gas limit from its local EVM simulation, and FEVM gas is not EVM gas: Lotus rejects the deploys (`'GasLimit' field cannot be less than the cost of storing a message on chain`), and the execute transaction mines and reverts out of gas. With it, forge asks the node to estimate gas. Receipts can arrive late on 30-second blocks, so add `--retries 10` and rerun with `--resume` when forge reports an empty receipt or a dropped transaction. The deploy script records `deployments.json` during the simulation, before forge sends anything, so a broadcast that fails (unfunded key, dropped transactions) leaves records whose addresses have no code. It refuses `--broadcast` without a wallet before recording anything: forge would sign as its default sender, whose addresses forge's own simulation occupies. `--resume` sends the saved transactions to exactly those addresses without rerunning the script; a plain rerun notices the missing code and deploys again, overwriting the records. `--resume` only recovers transactions the node rejected or dropped. When a transaction mined and reverted, its nonce is spent and its address stays empty, so forge stops with `EOA nonce changed unexpectedly`; rerun without `--resume`. Keep `--skip-simulation` on `--resume` too, so forge asks the node for each gas limit again. Verification: `--verify --verifier blockscout --verifier-url <api>` runs with the broadcast (`https://filecoin-testnet.blockscout.com/api/` on Calibration); run `forge script ... --resume --verify --verifier sourcify` for Sourcify, and `tools/verify-contracts.sh`'s `filfox-verifier` for Filfox (see [Verifying on Filfox](#verifying-on-filfox)). The dispatcher is raw bytecode with no source to verify; forge skips it.
 
 `josuke check` runs offline against the working tree and reports what `josuke deploy` would do, including facets it cannot deploy. Do not run the transition on Calibration or Mainnet until `josuke check` passes.
+
+## Verifying on Filfox
+
+`tools/verify-contracts.sh` verifies on Filfox with `@fil-b/filfox-verifier`, pinned to 1.1.2 in `FILFOX_VERIFIER_VERSION`. The notes below apply to 1.1.2; a newer release may fix some of them (open fixes are linked in the table below).
+
+The CLI exits with 0 even when Filfox rejects the source, so the script's "Filfox verification successful" lines and its summary can be wrong. Check each address with the Filfox API instead, and look for `"verified": true`:
+
+```bash
+curl -s https://calibration.filfox.info/api/v1/address/<address>/contract | jq .verified  # Calibration (314159)
+curl -s https://filfox.info/api/v1/address/<address>/contract | jq .verified              # Mainnet (314)
+```
+
+The CLI sends no constructor arguments, and none are needed: Filfox reads them from the tail of the contract's creation input, which the same API returns as `initCode`.
+
+To retry one contract, run the CLI directly:
+
+```bash
+npm exec -y --package @fil-b/filfox-verifier@1.1.2 -- filfox-verifier forge <address> <path:Contract> --chain <chain-id>
+```
+
+| CLI output | Cause | Fix |
+|------------|-------|-----|
+| `Compiler version format incorrect` (error code 3) | Filfox's "Compiler loading failed", which is temporary. The CLI prints the wrong message ([filfox-verifier#3](https://github.com/FIL-Builders/filfox-verifier/pull/3)). | Retry. |
+| `Unexpected token '<'` | Filfox timed out and returned an HTML error page. Its verify page states a 45-second compile limit. On Calibration the largest FWSS modules (via-IR, about 100 sources) took 39–41 s when they passed. | Retry, with 30–60 s between contracts. Several retries may be needed. |
+| errorCode 7 for `lib/pdp/src/ERC1967Proxy.sol:MyERC1967Proxy` | The CLI renames the entry file through remappings (`@pdp/...`), which breaks its relative imports ([filfox-verifier#4](https://github.com/FIL-Builders/filfox-verifier/pull/4)). | Submit the request by hand (below). |
+
+To submit by hand, POST the request to `https://<filfox-host>/api/v1/tools/verifyContract`. Key `sourceFiles` by the paths in the forge artifact's `metadata.sources` (for example `lib/pdp/lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol`), each with the content of the file at that path, and copy the compiler settings from the artifact's metadata:
+
+```json
+{
+  "address": "<address>",
+  "language": "Solidity",
+  "compiler": "v0.8.37+commit.f401782d",
+  "optimize": true,
+  "optimizeRuns": 200,
+  "evmVersion": "osaka",
+  "viaIR": true,
+  "optimizerDetails": "{}",
+  "libraries": "",
+  "license": "",
+  "metadata": "",
+  "sourceFiles": {
+    "<path from metadata.sources>": { "content": "<file content>" }
+  }
+}
+```
+
+Filfox picks the contract name itself, so a verified entry can show another contract's name and ABI (such as `IERC20`, `StorageSlot` or `IERC1967` for the proxy). The source and bytecode still match.
 
 ## Ownership Transfer
 

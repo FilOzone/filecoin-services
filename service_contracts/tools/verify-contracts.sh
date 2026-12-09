@@ -14,6 +14,10 @@ if [ -z "$CHAIN" ]; then
   fi
 fi
 
+# filfox-verifier 1.1.2 exits with 0 even when Filfox rejects the source, so
+# the success message below and the batch summary can be wrong for Filfox.
+# Check the result through the Filfox API. A newer FILFOX_VERIFIER_VERSION may
+# fix this. See "Verifying on Filfox" in tools/README.md.
 verify_filfox() {
   local address="$1"
   local contract_path="$2"
