@@ -2198,19 +2198,6 @@
   },
   {
     "type": "function",
-    "name": "payerTerminatedRail",
-    "inputs": [
-      {
-        "name": "railId",
-        "type": "uint256",
-        "internalType": "RailId"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "possessionProven",
     "inputs": [
       {

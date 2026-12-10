@@ -6,7 +6,6 @@ import {Errors} from "../Errors.sol";
 import {FilecoinPayV1, IValidator} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IRailV2} from "@filecoin-pay-v2/interfaces/IRail.sol";
-import {IRailTermination} from "@filecoin-pay-v2/interfaces/IRailTermination.sol";
 import {RailId} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
@@ -24,15 +23,7 @@ import {FWSSStorage} from "../storage/FWSSStorage.sol";
 
 /// @title FWSSProvingModule
 /// @notice Records PDP proofs, advances or configures proving periods, and arbitrates PDP rail payments from them.
-contract FWSSProvingModule is
-    IValidator,
-    IRailV2,
-    IRailTermination,
-    FWSSStorage,
-    FWSSOwnable,
-    FWSSPDPVerifier,
-    FWSSFilecoinPayV2
-{
+contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWSSPDPVerifier, FWSSFilecoinPayV2 {
     using LibRailsV2 for FilecoinPayV2;
 
     FilecoinPayV1 internal immutable paymentContract;
@@ -427,24 +418,6 @@ contract FWSSProvingModule is
             return (0, amount, 0);
         }
         return (0, 0, amount);
-    }
-
-    /// @notice Records the data set as ended when its payer terminates the PDP rail on FilecoinPayV2
-    /// @dev FilecoinPayV2 calls it under a fixed gas stipend and ignores its outcome, so it stays cheap; if it fails,
-    /// the next possessionProven, nextProvingPeriod, terminateService or dataSetDeleted records the end instead.
-    /// @param railId The rail the payer terminated
-    function payerTerminatedRail(RailId railId) external override {
-        require(msg.sender == address(filecoinPayV2), Errors.CallerNotPayments(address(filecoinPayV2), msg.sender));
-
-        uint256 pdpRailId = RailId.unwrap(railId);
-        uint256 dataSetId = railToDataSet[pdpRailId];
-        if (dataSetId == 0) return;
-        DataSetInfo storage info = dataSetInfo[dataSetId];
-        if (info.pdpEndEpoch != 0) return;
-
-        LibRailsV2.endPdpPayment(info);
-
-        emit PDPPaymentTerminated(dataSetId, block.number, pdpRailId);
     }
 
     /// @dev Marks a FilecoinPayV2 data set ended when its PDP rail is gone, as after the payer terminated it
