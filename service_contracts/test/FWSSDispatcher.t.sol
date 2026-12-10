@@ -395,7 +395,7 @@ contract FWSSDispatcherTest is Test, JosukeFacetSet {
         FWSSStorageTermsModule(proxy)
             .registerStorageTerms(
                 StorageTerms({
-                token: address(facetToken), tokenDecimals: 18, salt: bytes32(0), pricePerTiBPerMonth: 2.5 ether
+                token: address(facetToken), tokenDecimals: 18, salt: bytes32(0), pricePerTiBPerMonth: 4 ether
             })
             );
         (, enabled) = FWSSStorageTermsModule(proxy).getStorageTerms(bytes32(0));

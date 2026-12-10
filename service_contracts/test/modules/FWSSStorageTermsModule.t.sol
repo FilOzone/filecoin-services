@@ -22,7 +22,7 @@ contract StorageTermsDecimalsToken {
 contract FWSSStorageTermsModuleTest is FilecoinWarmStorageServiceFixture {
     function _terms() private view returns (StorageTerms memory) {
         return StorageTerms({
-            token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32("terms"), pricePerTiBPerMonth: 2.5 ether
+            token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32("terms"), pricePerTiBPerMonth: 4 ether
         });
     }
 
@@ -35,7 +35,7 @@ contract FWSSStorageTermsModuleTest is FilecoinWarmStorageServiceFixture {
         assertEq(terms.token, address(mockUSDFC));
         assertEq(terms.tokenDecimals, 18);
         assertEq(terms.salt, bytes32(0));
-        assertEq(terms.pricePerTiBPerMonth, 2.5 ether);
+        assertEq(terms.pricePerTiBPerMonth, 4 ether);
         assertTrue(enabled);
     }
 
@@ -79,7 +79,7 @@ contract FWSSStorageTermsModuleTest is FilecoinWarmStorageServiceFixture {
 
     function testLegacyDefinitionRegistersIndependentHashedRecord() public {
         StorageTerms memory legacy = StorageTerms({
-            token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32(0), pricePerTiBPerMonth: 2.5 ether
+            token: address(mockUSDFC), tokenDecimals: 18, salt: bytes32(0), pricePerTiBPerMonth: 4 ether
         });
         bytes32 id = _module().registerStorageTerms(legacy);
         assertEq(
@@ -143,7 +143,7 @@ contract FWSSStorageTermsModuleTest is FilecoinWarmStorageServiceFixture {
         _module().registerStorageTerms(invalidDecimals);
 
         StorageTerms memory lowPrice = _terms();
-        lowPrice.pricePerTiBPerMonth = 2.5 ether - 1;
+        lowPrice.pricePerTiBPerMonth = 4 ether - 1;
         vm.expectPartialRevert(FWSSStorageTermsModule.PriceBelowMinimum.selector);
         _module().registerStorageTerms(lowPrice);
     }
@@ -162,21 +162,21 @@ contract FWSSStorageTermsModuleTest is FilecoinWarmStorageServiceFixture {
     function testRoundsMinimumPriceUpForZeroDecimalTokens() public {
         address token = address(new StorageTermsDecimalsToken(0));
         StorageTerms memory low =
-            StorageTerms({token: token, tokenDecimals: 0, salt: bytes32("zero-low"), pricePerTiBPerMonth: 2});
+            StorageTerms({token: token, tokenDecimals: 0, salt: bytes32("zero-low"), pricePerTiBPerMonth: 3});
         vm.expectRevert(
-            abi.encodeWithSelector(FWSSStorageTermsModule.PriceBelowMinimum.selector, uint96(2), uint256(3))
+            abi.encodeWithSelector(FWSSStorageTermsModule.PriceBelowMinimum.selector, uint96(3), uint256(4))
         );
         _module().registerStorageTerms(low);
 
         StorageTerms memory minimum = low;
         minimum.salt = bytes32("zero-minimum");
-        minimum.pricePerTiBPerMonth = 3;
+        minimum.pricePerTiBPerMonth = 4;
         _module().registerStorageTerms(minimum);
     }
 
     function testRegistersNativeTermsAtEighteenDecimals() public {
         StorageTerms memory nativeTerms = StorageTerms({
-            token: address(0), tokenDecimals: 18, salt: bytes32("native"), pricePerTiBPerMonth: 2.5 ether
+            token: address(0), tokenDecimals: 18, salt: bytes32("native"), pricePerTiBPerMonth: 4 ether
         });
         bytes32 id = _module().registerStorageTerms(nativeTerms);
         (StorageTerms memory stored, bool enabled) = _module().getStorageTerms(id);

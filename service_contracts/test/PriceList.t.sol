@@ -32,6 +32,7 @@ contract PriceListTest is FilecoinWarmStorageServiceFixture {
 
     function test_getPriceList_rates() public view {
         PriceList memory list = pdpServiceWithPayments.getPriceList();
+        assertEq(list.rates.storagePerTibPerMonth, 4 ether, "storage price should be 4 USDFC per TiB per month");
         assertEq(list.rates.storagePerTibPerMonth, STORAGE_PRICE_PER_TIB_PER_MONTH, "storagePerTibPerMonth");
         assertEq(list.rates.datasetFeePerMonth, DATASET_FEE_PER_MONTH, "datasetFeePerMonth");
         assertEq(list.rates.cdnEgressPerTib, CDN_EGRESS_PRICE_PER_TIB, "cdnEgressPerTib");
