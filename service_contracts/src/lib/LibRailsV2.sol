@@ -6,7 +6,8 @@ import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
-import {CDNPaymentRailsToppedUp, RailRateUpdated} from "./LibRails.sol";
+import {Errors} from "../Errors.sol";
+import {RailRateUpdated, CDNServiceTerminated} from "./LibRails.sol";
 import {LibProving} from "./LibProving.sol";
 import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
@@ -19,14 +20,17 @@ import {
 } from "./PriceListUSDFC.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 
+/// @notice CDN rail funds locked on FilecoinPayV2, at creation or on top-up.
+/// @param dataSetId The data set whose rails were funded
+/// @param cdnAmountAdded Amount locked on the CDN rail
+/// @param cacheMissAmountAdded Amount locked on the cache-miss rail
+event CDNPaymentRailsToppedUpV2(uint256 indexed dataSetId, uint256 cdnAmountAdded, uint256 cacheMissAmountAdded);
+
 /// @title LibRailsV2
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
 library LibRailsV2 {
     using RailIdLibrary for Stream;
     using RailIdLibrary for StreamState;
-
-    // Each rail role gets its own nonce, so rails stay distinct when the payee is the FilBeam beneficiary.
-    uint64 internal constant CDN_RAIL_NONCE_FLAG = 1 << 62;
 
     // Transient: the PDP rail exitPdpRail is terminating, which settleRail pays out without proofs
     bytes32 private constant PAYER_EXIT_SLOT = keccak256("filecoin-warm-storage-service.pdp-rail.payer-exit");
@@ -55,11 +59,10 @@ library LibRailsV2 {
         address filBeamBeneficiaryAddress,
         uint8 tokenDecimals
     ) internal returns (uint256 pdpRailId, uint256 cacheMissRailId, uint256 cdnRailId) {
-        require(dataSetId < CDN_RAIL_NONCE_FLAG, DataSetIdTooLarge(dataSetId));
+        require(dataSetId < FLAG_CALLBACK, DataSetIdTooLarge(dataSetId));
         bool hasCDN = filBeamBeneficiaryAddress != address(0);
-        uint64 cacheMissNonce = uint64(dataSetId);
+        uint64 nonce = uint64(dataSetId);
         uint64 pdpNonce = pdpRailNonce(dataSetId);
-        uint64 cdnNonce = CDN_RAIL_NONCE_FLAG | cacheMissNonce;
 
         // The PDP rail keeps only the termination fee locked, the one fee that may come due when the payer has nothing
         // left. The creation fee passes through the rail to the payee. A short payer balance reverts in executeScript.
@@ -76,16 +79,16 @@ library LibRailsV2 {
         ScriptBuilder script = newScript().setToken(token).createRail(payer, payee, pdpNonce)
             .lock(uint128(terminateFee + createFee)).disburse(uint128(createFee));
         if (hasCDN) {
-            script = script.createRail(payer, payee, cacheMissNonce).lock(uint128(cacheMissLockup))
-                .createRail(payer, filBeamBeneficiaryAddress, cdnNonce).lock(uint128(cdnLockup));
+            script = script.createRail(payer, payee, nonce).lock(uint128(cacheMissLockup))
+                .createRail(payer, filBeamBeneficiaryAddress, nonce).lock(uint128(cdnLockup));
         }
         payments.executeScript(CREATE_RAIL, script.build());
 
         pdpRailId = railId(payer, payee, token, pdpNonce);
         if (hasCDN) {
-            cacheMissRailId = railId(payer, payee, token, cacheMissNonce);
-            cdnRailId = railId(payer, filBeamBeneficiaryAddress, token, cdnNonce);
-            emit CDNPaymentRailsToppedUp(dataSetId, cdnLockup, cdnLockup, cacheMissLockup, cacheMissLockup);
+            cacheMissRailId = railId(payer, payee, token, nonce);
+            cdnRailId = railId(payer, filBeamBeneficiaryAddress, token, nonce);
+            emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLockup, cacheMissLockup);
         }
     }
 
@@ -324,18 +327,88 @@ library LibRailsV2 {
         if (cdnAmount == 0 && cacheMissAmount == 0) {
             return;
         }
+        uint64 nonce = uint64(dataSetId);
         ScriptBuilder script = newScript().setToken(token);
         if (cdnAmount > 0) {
-            uint64 cdnNonce = CDN_RAIL_NONCE_FLAG | uint64(dataSetId);
             uint128 cdnAmountToDisburse = uint128(cdnAmount);
-            script = script.setRail(payer, filBeamBeneficiaryAddress, cdnNonce).disburse(cdnAmountToDisburse);
+            script = script.setRail(payer, filBeamBeneficiaryAddress, nonce).disburse(cdnAmountToDisburse);
         }
         if (cacheMissAmount > 0) {
-            uint64 cacheMissNonce = uint64(dataSetId);
             uint128 cacheMissAmountToDisburse = uint128(cacheMissAmount);
-            script = script.setRail(payer, payee, cacheMissNonce).disburse(cacheMissAmountToDisburse);
+            script = script.setRail(payer, payee, nonce).disburse(cacheMissAmountToDisburse);
         }
         payments.executeScript(NONE, script.build());
+    }
+
+    /// @notice Locks more of the payer's FilecoinPayV2 balance on the data set's CDN rails in one script, raising the
+    ///         FilBeam budgets as FilecoinPayV1's lockupFixed top-up does.
+    /// @dev A lock on a terminated rail reverts in FilecoinPayV2 with RailNotCreated.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param dataSetId The data set the rail nonces derive from
+    /// @param token The rails' currency; address(0) is native FIL
+    /// @param payer The rails' payer, whose FilecoinPayV2 balance funds the top-up
+    /// @param payee The cache-miss rail's recipient, the service provider's payee
+    /// @param filBeamBeneficiaryAddress The CDN rail's recipient
+    /// @param cdnAmountToAdd Amount to lock on the CDN rail
+    /// @param cacheMissAmountToAdd Amount to lock on the cache-miss rail
+    function topUpCDNRails(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        address token,
+        address payer,
+        address payee,
+        address filBeamBeneficiaryAddress,
+        uint256 cdnAmountToAdd,
+        uint256 cacheMissAmountToAdd
+    ) internal {
+        require(
+            cdnAmountToAdd <= type(uint128).max && cacheMissAmountToAdd <= type(uint128).max
+                && (cdnAmountToAdd != 0 || cacheMissAmountToAdd != 0),
+            Errors.InvalidTopUpAmount(dataSetId)
+        );
+        uint128 cdnLock = uint128(cdnAmountToAdd);
+        uint128 cacheMissLock = uint128(cacheMissAmountToAdd);
+        uint64 nonce = uint64(dataSetId);
+
+        ScriptBuilder script = newScript().setToken(token);
+        if (cdnLock > 0) {
+            script = script.setRail(payer, filBeamBeneficiaryAddress, nonce).lock(cdnLock);
+        }
+        if (cacheMissLock > 0) {
+            script = script.setRail(payer, payee, nonce).lock(cacheMissLock);
+        }
+        payments.executeScript(NONE, script.build());
+
+        emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLock, cacheMissLock);
+    }
+
+    /// @notice Terminates the data set's CDN rails. Unlike FilecoinPayV1, termination leaves no lockup period: each
+    ///         rail's whole locked balance returns to the payer at once.
+    /// @dev The payer can terminate either rail without FWSS, so a rail already gone is skipped, as on FilecoinPayV1.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param dataSetId The data set the rail nonces derive from
+    /// @param token The rails' currency; address(0) is native FIL
+    /// @param payer The rails' payer
+    /// @param payee The cache-miss rail's recipient, the service provider's payee
+    /// @param filBeamBeneficiaryAddress The CDN rail's recipient
+    function terminateCDNRails(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        address token,
+        address payer,
+        address payee,
+        address filBeamBeneficiaryAddress
+    ) internal {
+        uint64 nonce = uint64(dataSetId);
+        uint256 tokenId = uint256(uint160(token));
+        try payments.terminateRail(address(this), payer, payee, nonce, tokenId) {} catch {}
+        try payments.terminateRail(address(this), payer, filBeamBeneficiaryAddress, nonce, tokenId) {} catch {}
+        emit CDNServiceTerminated(
+            msg.sender,
+            dataSetId,
+            railId(payer, payee, token, nonce),
+            railId(payer, filBeamBeneficiaryAddress, token, nonce)
+        );
     }
 
     /// @notice Derives the id of a rail this contract operates
