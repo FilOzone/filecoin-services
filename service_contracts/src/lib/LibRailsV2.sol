@@ -6,7 +6,7 @@ import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../Errors.sol";
-import {RailRateUpdated} from "./LibRails.sol";
+import {RailRateUpdated, CDNServiceTerminated} from "./LibRails.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CREATE_DATA_SET_FEE,
@@ -238,6 +238,35 @@ library LibRailsV2 {
         payments.executeScript(NONE, script.build());
 
         emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLock, cacheMissLock);
+    }
+
+    /// @notice Terminates the data set's CDN rails. Unlike FilecoinPayV1, termination leaves no lockup period: each
+    ///         rail's whole locked balance returns to the payer at once.
+    /// @dev The payer can terminate either rail without FWSS, so a rail already gone is skipped, as on FilecoinPayV1.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param dataSetId The data set the rail nonces derive from
+    /// @param token The rails' currency; address(0) is native FIL
+    /// @param payer The rails' payer
+    /// @param payee The cache-miss rail's recipient, the service provider's payee
+    /// @param filBeamBeneficiaryAddress The CDN rail's recipient
+    function terminateCDNRails(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        address token,
+        address payer,
+        address payee,
+        address filBeamBeneficiaryAddress
+    ) internal {
+        uint64 nonce = uint64(dataSetId);
+        uint256 tokenId = uint256(uint160(token));
+        try payments.terminateRail(address(this), payer, payee, nonce, tokenId) {} catch {}
+        try payments.terminateRail(address(this), payer, filBeamBeneficiaryAddress, nonce, tokenId) {} catch {}
+        emit CDNServiceTerminated(
+            msg.sender,
+            dataSetId,
+            railId(payer, payee, token, nonce),
+            railId(payer, filBeamBeneficiaryAddress, token, nonce)
+        );
     }
 
     /// @notice Derives the id of a rail this contract operates
