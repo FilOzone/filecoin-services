@@ -289,6 +289,17 @@ library LibRailsV2 {
         return true;
     }
 
+    /// @notice Reports whether the data set has no live CDN rail left on FilecoinPayV2
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param info The data set's record
+    /// @return True when the data set never had CDN rails or both are gone
+    function cdnRailsEnded(FilecoinPayV2 payments, FWSSStorage.DataSetInfo storage info) internal view returns (bool) {
+        if (info.cdnRailId == 0) return true;
+        IExtsload extsload = IExtsload(address(payments));
+        return !RailIdLibrary.getRail(extsload, RailId.wrap(info.cdnRailId)).exists()
+            && !RailIdLibrary.getRail(extsload, RailId.wrap(info.cacheMissRailId)).exists();
+    }
+
     /// @notice Records a data set's FilecoinPayV2 PDP payment as ended at this block, its rail gone with its balance
     /// @param info The data set's record
     function endPdpPayment(FWSSStorage.DataSetInfo storage info) internal {

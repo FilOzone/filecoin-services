@@ -336,10 +336,11 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
             // Normal path: terminateService was already called.
             // Verify the payment window has elapsed and the rail is fully settled.
             require(block.number >= info.pdpEndEpoch, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
-            // A FilecoinPayV2 PDP rail is gone once ended, so only FilecoinPayV1 rails need the checks. FilecoinPayV2 CDN
-            // rails have no teardown yet, and deleting the record would strand their lockup.
+            // A FilecoinPayV2 PDP rail is gone once ended, so only FilecoinPayV1 rails need the checks. Live FilecoinPayV2
+            // CDN rails must end first, through terminateCDNService or the payer: deleting the record would strand their
+            // lockup.
             if (!_isV1Rail(info.pdpRailId)) {
-                require(info.cdnRailId == 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
+                require(filecoinPayV2.cdnRailsEnded(info), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
             } else {
                 try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
                     require(

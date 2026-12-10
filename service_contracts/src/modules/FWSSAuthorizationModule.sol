@@ -312,10 +312,9 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             }
 
             // FilecoinPayV2 data sets end by consent or by the payer alone until the service provider's notice period
-            // is designed, and only without CDN rails until their teardown is: dataSetDeleted could not delete such a
-            // data set.
+            // is designed. As on FilecoinPayV1, CDN rails stay for terminateCDNService.
             require(
-                (immediateTermination || msg.sender == info.payer) && info.cdnRailId == 0,
+                immediateTermination || msg.sender == info.payer,
                 Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
             );
             if (immediateTermination) {

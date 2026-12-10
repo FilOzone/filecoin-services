@@ -20,6 +20,7 @@ import {LibRailsV2} from "../../src/lib/LibRailsV2.sol";
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
 import {FWSSAuthorizationModule} from "../../src/modules/FWSSAuthorizationModule.sol";
 import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
+import {FWSSFilBeamModule} from "../../src/modules/FWSSFilBeamModule.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
@@ -191,6 +192,10 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         filecoinPayV2.withdraw(address(mockUSDFC), amount);
     }
 
+    function _railExists(uint256 id) private view returns (bool) {
+        return RailIdLibrary.getRail(IExtsload(address(filecoinPayV2)), RailId.wrap(id)).exists();
+    }
+
     function _rail() private view returns (StreamState memory) {
         return RailIdLibrary.getRail(IExtsload(address(filecoinPayV2)), RailId.wrap(pdpRailId));
     }
@@ -294,13 +299,24 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0);
     }
 
-    function testConsentWithCDNRailsReverts() public {
+    function testConsentLeavesCDNRailsAndDeleteWaitsForTheirTermination() public {
         uint256 cdnDataSetId = _create(true);
+        _terminateByConsent(cdnDataSetId);
 
-        makeSignaturePass(payer);
-        vm.prank(serviceProvider);
+        assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertTrue(_railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).cdnRailId), "CDN rail stays");
+        assertTrue(
+            _railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).cacheMissRailId), "cache-miss rail stays"
+        );
+
         vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
-        pdpServiceWithPayments.terminateService(cdnDataSetId, abi.encode(FAKE_SIGNATURE));
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
+
+        vm.prank(filBeamController);
+        FWSSFilBeamModule(address(pdpServiceWithPayments)).terminateCDNService(cdnDataSetId);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
+
+        assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId, 0);
     }
 
     function testAbandonmentReverts() public {
@@ -517,11 +533,14 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(payeeFwss + withdrawn, FUNDED, "the payee gets all the payer left");
     }
 
-    function testPayerAloneWithCDNRailsReverts() public {
+    function testPayerAloneWithCDNRailsEndsOnlyThePdpRail() public {
         uint256 cdnDataSetId = _create(true);
 
         vm.prank(payer);
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
         pdpServiceWithPayments.terminateService(cdnDataSetId, "");
+
+        assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertFalse(_railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId), "PDP rail gone");
+        assertTrue(_railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).cdnRailId), "CDN rail stays");
     }
 }
