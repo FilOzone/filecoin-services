@@ -6,7 +6,7 @@
 
 FilecoinWarmStorageService uses **immutable, owner-registered storage terms**. Each dataset selects a payment currency and storage price at creation and cannot switch terms afterward. The legacy terms are USDFC, 18 decimals, and 2.5 USDFC per TiB/month.
 
-Fixed fees, reserve amounts, and timing constants remain defined in [`service_contracts/src/lib/PriceListUSDFC.sol`](service_contracts/src/lib/PriceListUSDFC.sol). Fees and reserve amounts are scaled from 18-decimal units to the selected currency's precision, rounding down. The design assumes USD-stablecoin economics, but currency selection is the owner's responsibility; no stablecoin classification or exchange-rate conversion is enforced.
+Default fees, reserve amounts, and timing constants are defined in [`service_contracts/src/lib/PriceListUSDFC.sol`](service_contracts/src/lib/PriceListUSDFC.sol). Fees and reserve amounts are scaled from 18-decimal units to the selected currency's precision, rounding down. Version 2 terms carry their own fee schedule in place of the default fees (see [Storage Terms](#storage-terms)). The design assumes USD-stablecoin economics, but currency selection is the owner's responsibility; no stablecoin classification or exchange-rate conversion is enforced.
 
 Providers may advertise prices in the ServiceProviderRegistry, but those advertisements do not determine FWSS payments. A provider accepts a client's selected terms by creating the dataset.
 
@@ -45,6 +45,51 @@ CreateDataSetWithStorageTerms(uint256 clientDataSetId,address payee,MetadataEntr
 
 Both payloads use the existing `CreateDataSet` SessionKeyRegistry scope and share replay protection. The signature type follows the payload variant, not whether the terms ID is zero. FilBeam is permitted only when the selected currency is the deployment's USDFC token.
 
+#### Version 2 terms with a fee schedule
+
+Version 1 terms, including record zero, charge the default fees from `PriceListUSDFC.sol` scaled to the token's decimals. Version 2 terms carry their own monthly dataset fee and operation fees:
+
+```solidity
+struct StorageTermsFees {
+    uint96 datasetFeePerMonth;
+    uint96 createDataSetFee;
+    uint96 addPiecesBaseFee;
+    uint96 addPiecesPerPieceFee;
+    uint96 schedulePieceRemovalsFee;
+    uint96 terminateFee;
+}
+
+struct StorageTermsV2 {
+    address token;
+    uint8 tokenDecimals;
+    bytes32 salt;
+    uint96 pricePerTiBPerMonth;
+    StorageTermsFees fees;
+}
+```
+
+The owner calls `registerStorageTermsV2(terms)` to register or re-enable version 2 terms. Registration applies the same decimals check and price floor as version 1. Fee values are in the token's smallest unit, are charged as stored without rescaling, and may be zero. Version 2 definitions are immutable, and `disableStorageTerms(id)` disables them as it does version 1 terms. A version 2 definition is identified by:
+
+```solidity
+keccak256(abi.encode(
+    keccak256("filecoin.FWSS.StorageTerms.v2"),
+    terms.token,
+    terms.tokenDecimals,
+    terms.salt,
+    terms.pricePerTiBPerMonth,
+    terms.fees.datasetFeePerMonth,
+    terms.fees.createDataSetFee,
+    terms.fees.addPiecesBaseFee,
+    terms.fees.addPiecesPerPieceFee,
+    terms.fees.schedulePieceRemovalsFee,
+    terms.fees.terminateFee
+))
+```
+
+The distinct type hash keeps version 1 and version 2 IDs apart, including for a version 2 definition whose fees equal the defaults. `getStorageTermsIdV2(terms)` computes the ID. Clients select version 2 terms with the same terms-aware payload and `CreateDataSetWithStorageTerms` signature as version 1 terms.
+
+The lifecycle reserve target, the replenish threshold, and the FilBeam lockups stay the scaled constants for every version.
+
 ### Rate Calculation
 
 For every terms ID, a nonempty dataset's payment rate is:
@@ -53,17 +98,20 @@ For every terms ID, a nonempty dataset's payment rate is:
 EPOCHS_PER_MONTH = 86400
 TiB = 1099511627776
 monthlyStorage = floor(totalBytes * terms.pricePerTiBPerMonth / TiB)
-monthlyDatasetFee = floor(0.12e18 / 10**(18 - terms.tokenDecimals))
+monthlyDatasetFee = floor(0.12e18 / 10**(18 - terms.tokenDecimals))   // version 1
+monthlyDatasetFee = terms.fees.datasetFeePerMonth                       // version 2
 finalRate = floor((monthlyStorage + monthlyDatasetFee) / EPOCHS_PER_MONTH)
 ```
 
-Combining monthly charges before per-epoch division avoids separately truncating each component. A dataset with no pieces has zero streaming rate. This calculation applies uniformly to zero and nonzero terms IDs.
+Combining monthly charges before per-epoch division avoids separately truncating each component. A dataset with no pieces has zero streaming rate. This calculation applies uniformly to zero and nonzero terms IDs. With a zero dataset fee, a very small nonempty dataset can round down to a zero rate.
+
+At creation, FWSS requires the payer's lockup and rate allowances to cover the selected terms' monthly dataset fee as well as the lifecycle reserve. A version 2 record with a lower dataset fee needs less headroom; one with a zero dataset fee needs no rate allowance at creation.
 
 **Precision note:** FilecoinPay rates are integer smallest-token units per epoch. The loss is less than one smallest unit per epoch, or less than 0.0864 tokens over 30 days for a six-decimal token at constant size. A nominal 1 TiB dataset priced at 2.5 with a 0.12 dataset fee streams 30 base units per epoch, or 2.592 tokens per 30 days, at six decimals. There is no fractional carry or rounding up.
 
 ### Operation Fees
 
-In addition to the ongoing storage rate, FWSS charges one-time fees for specific lifecycle operations. These fees are deducted from a **lifecycle reserve** maintained as fixed lockup on the PDP rail.
+In addition to the ongoing storage rate, FWSS charges one-time fees for specific lifecycle operations. These fees are deducted from a **lifecycle reserve** maintained as fixed lockup on the PDP rail. The table lists the default fees, which version 1 terms charge scaled to the token's decimals. Version 2 terms charge their own `createDataSetFee`, `addPiecesBaseFee + n × addPiecesPerPieceFee`, `schedulePieceRemovalsFee` and `terminateFee` in the token's smallest unit.
 
 | Operation | Fee | Trigger | Recipient |
 |---|---|---|---|
@@ -72,11 +120,13 @@ In addition to the ongoing storage rate, FWSS charges one-time fees for specific
 | Schedule piece removals | $0.007 | `piecesScheduledRemove` callback | SP |
 | Terminate service (consent) | $0.006 | SP-initiated termination with payer EIP-712 signature | SP |
 
-The terminate fee applies only in the **consent case**: when the SP calls `terminateService` with a valid payer signature in `extraData`. Direct termination by the payer or unilateral SP termination does not incur this fee.
+The terminate fee applies only in the **consent case**: when the SP calls `terminateService` with a valid payer signature in `extraData`. Direct termination by the payer or unilateral SP termination does not incur this fee. A consented termination ends payment immediately and releases the reserve even when the terminate fee is zero.
+
+A zero fee adds nothing to `pendingOneTimePayments`. A fee that would take the reserve below the replenish threshold is covered by replenishment: at scheduling time for removals, and at the flush for other operations. If the payer cannot fund the replenishment, that call reverts. The create fee is covered at creation instead, by the seeded reserve described below. After termination the reserve cannot grow, so a fee larger than the remaining reserve is paid only up to the reserve (see Post-termination). If the dataset is abandoned before the flush, the SP forfeits the pending fee, as with any pending fee. The pending fee total must fit in `uint96`, or the operation that adds the fee reverts.
 
 #### Lifecycle Reserve
 
-The lifecycle reserve is seeded at **0.50 units of the selected currency**, scaled to its decimals, when the dataset is created and stored as `lockupFixed` on the PDP rail. Dollar amounts in the fee table describe the intended stablecoin economics, not an exchange-rate conversion.
+The lifecycle reserve is seeded at **0.50 units of the selected currency**, scaled to its decimals, when the dataset is created and stored as `lockupFixed` on the PDP rail. If the selected terms' create fee would take that reserve below the replenish threshold, creation seeds `LIFECYCLE_RESERVE_TARGET + createDataSetFee` instead, and the creation checks require that amount. This is the lockup the first replenishment would otherwise set. The default fees never reach this case. Dollar amounts in the fee table describe the intended stablecoin economics, not an exchange-rate conversion.
 
 ```
 LIFECYCLE_RESERVE_TARGET = 0.50 tokens
@@ -112,7 +162,7 @@ struct PriceList {
 }
 ```
 
-For selected terms, call `getStorageTerms(storageTermsId)` to obtain the immutable definition and its current enabled status. Discover registrations and availability changes through `StorageTermsRegistered` and `StorageTermsDisabled` events; `DataSetStorageTermsSelected` identifies a dataset's selection. `getDataSetV2` and `getClientDataSetsV2(client, offset, limit)` return `DataSetInfoViewV2`, appending `storageTermsId` after the existing fields. V2 listing requires pagination arguments; use `(client, 0, 0)` to retrieve all datasets. The original getters are deprecated but preserve both overloads and their original return shapes, including array element widths.
+For selected terms, call `getStorageTerms(storageTermsId)` to obtain the immutable definition and its current enabled status. It returns the version 1 fields for both versions. `getStorageTermsFees(storageTermsId)` returns `(version, fees, feeDivisor)`: each fee charged is `floor(amount / feeDivisor)`, and adding n pieces charges `floor((addPiecesBaseFee + n × addPiecesPerPieceFee) / feeDivisor)`. Version 1 terms return the 18-decimal defaults with `feeDivisor = 10**(18 - tokenDecimals)`; version 2 terms return their own fees with `feeDivisor = 1`. `getPriceList()` does not describe version 2 terms. Discover registrations and availability changes through `StorageTermsRegistered`, `StorageTermsV2Registered` and `StorageTermsDisabled` events; `DataSetStorageTermsSelected` identifies a dataset's selection. `getDataSetV2` and `getClientDataSetsV2(client, offset, limit)` return `DataSetInfoViewV2`, appending `storageTermsId` after the existing fields. V2 listing requires pagination arguments; use `(client, 0, 0)` to retrieve all datasets. The original getters are deprecated but preserve both overloads and their original return shapes, including array element widths.
 
 ### Pricing Updates
 
@@ -159,9 +209,9 @@ Clients pay for storage by depositing the currency selected by their dataset's t
 lockupRequired = finalRate × EPOCHS_PER_MONTH
 ```
 
-An empty dataset has zero streaming lockup and retains its fixed lifecycle reserve. Creation also requires approval and available-funds headroom for the scaled monthly dataset fee, anticipating later piece additions. For datasets with data, streaming lockup covers the truncated per-epoch rate for the lockup period.
+An empty dataset has zero streaming lockup and retains its fixed lifecycle reserve. Creation also requires approval and available-funds headroom for the selected terms' monthly dataset fee, anticipating later piece additions. For datasets with data, streaming lockup covers the truncated per-epoch rate for the lockup period.
 
-**Pre-flight check precision:** Creation checks use the scaled monthly dataset fee directly, rather than reconstructing it from a truncated per-epoch rate. This is conservative, particularly for lower-decimal currencies.
+**Pre-flight check precision:** Creation checks use the selected terms' monthly dataset fee directly, rather than reconstructing it from a truncated per-epoch rate. This is conservative, particularly for lower-decimal currencies.
 
 **Storage duration** extends as clients deposit additional funds:
 
@@ -259,7 +309,7 @@ Service is terminated by calling `terminateService(dataSetId)` on FWSS. Only the
 
 **Immediate termination (consent case)**: When the SP calls `terminateService(dataSetId, extraData)` with a valid payer EIP-712 signature, FWSS sets `lockupPeriod = 0` before calling `terminateRail`: `endEpoch = block.number` and the payer's streaming buffer is released immediately, along with the lifecycle reserve. A payer signature implies consent to releasing the lifecycle reserve and paying the terminate fee from `pending` in one step, so for underfunded payers this reverts (FilecoinPay blocks the lockup-period change) rather than falling back to the standard 30-day window.
 
-The lockup reset and reserve release also run when the scaled termination fee and all pending earlier fees are zero.
+The lockup reset and reserve release also run when the termination fee and all pending earlier fees are zero.
 
 CDN rails are not touched by `terminateService`. In the standard case they remain active through the PDP rail's 30-day lockup window; for well-funded payers in the immediate case the lockup window is zero so CDN settlement can proceed right away. When the dataset is subsequently deleted (`dataSetDeleted` callback), FWSS performs best-effort termination of CDN rails, giving FilBeam a 5-day settle window from that point. Any unsettled fixed lockup returns to the payer after the window closes.
 

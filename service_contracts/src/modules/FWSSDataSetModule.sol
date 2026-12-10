@@ -21,10 +21,8 @@ import {
 import {
     CACHE_MISS_EGRESS_PRICE_PER_TIB,
     CDN_EGRESS_PRICE_PER_TIB,
-    CREATE_DATA_SET_FEE,
     DATASET_FEE_PER_MONTH,
     EPOCHS_PER_MONTH,
-    LIFECYCLE_RESERVE_TARGET,
     SERVICE_COMMISSION_BPS,
     STORAGE_PRICE_PER_TIB_PER_MONTH,
     TOKEN_DECIMALS
@@ -34,7 +32,7 @@ import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
 import {FWSSPDPVerifier} from "../lib/FWSSPDPVerifier.sol";
 import {LibProving} from "../lib/LibProving.sol";
 import {LibSignatureVerification} from "../lib/LibSignatureVerification.sol";
-import {StorageTermsRecord} from "../lib/StorageTerms.sol";
+import {StorageTermsFees, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
 import {StoragePricing} from "../lib/StoragePricing.sol";
 
@@ -241,19 +239,26 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
         bool hasCDN = hasCDNMetadataKey(createData.metadataKeys);
         require(!hasCDN || terms.token == address(usdfcTokenAddress), CDNUnsupportedCurrency(terms.token));
 
+        (StorageTermsFees memory fees, uint256 feeDivisor) = StoragePricing.feeSchedule(terms);
+        uint96 createFee = uint96(fees.createDataSetFee / feeDivisor);
+        // Seed enough reserve to pay the create fee, so the creation checks cover it.
+        uint96 lifecycleReserve = LibRails.initialLifecycleReserve(createFee, terms.tokenDecimals);
+
         (uint256 pdpRailId, uint256 cacheMissRailId, uint256 cdnRailId) = paymentContract.createRails(
             dataSetId,
             IERC20(terms.token),
             createData.payer,
             payee,
             hasCDN ? filBeamBeneficiaryAddress : address(0),
-            terms.tokenDecimals
+            terms.tokenDecimals,
+            StoragePricing.datasetFeePerMonth(terms),
+            lifecycleReserve
         );
 
         railToDataSet[pdpRailId] = dataSetId;
         info.pdpRailId = pdpRailId;
-        info.lifecycleReserveBalance = uint96(StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, terms.tokenDecimals));
-        info.pendingOneTimePayments = uint96(StoragePricing.scaleAmount(CREATE_DATA_SET_FEE, terms.tokenDecimals));
+        info.lifecycleReserveBalance = lifecycleReserve;
+        info.pendingOneTimePayments = createFee;
         if (hasCDN) {
             info.cacheMissRailId = cacheMissRailId;
             info.cdnRailId = cdnRailId;
