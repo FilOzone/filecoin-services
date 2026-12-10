@@ -47,7 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   It records the data set as ended at the current block and emits `PDPPaymentTerminated`, without `ServiceTerminated`.
   `dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set while either of its CDN rails is live.
 - `terminateService` by the payer alone on a FilecoinPayV2 data set ends the PDP rail at once, the same way as with consent but with the notice instead of the terminate fee.
-  FWSS pays the payee the proven epochs and the notice, a month at the current rate that the rail already locks, returns the lifecycle reserve and unproven payment to the payer, terminates the rail and emits `PDPPaymentTerminated` and `ServiceTerminated`.
+  FWSS pays the payee the proven epochs and the notice, a month at the rail's rate that the rail already locks, returns the lifecycle reserve and unproven payment to the payer, terminates the rail and emits `PDPPaymentTerminated` and `ServiceTerminated`.
 
 ## [1.6.0] - FWSS Storage Terms and Piece Metadata Cleanup
 

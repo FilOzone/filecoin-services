@@ -12,6 +12,7 @@ import {
     ADD_PIECES_BASE_FEE,
     ADD_PIECES_PER_PIECE_FEE,
     CREATE_DATA_SET_FEE,
+    DEFAULT_LOCKUP_PERIOD,
     STORAGE_PRICE_PER_TIB_PER_MONTH,
     TERMINATE_FEE
 } from "../../src/lib/PriceListUSDFC.sol";
@@ -471,6 +472,8 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     function testPayerAlonePaysNoticeAndProvenEpochsAndRefundsTheRest() public {
         uint256 rate = _rateForLeaves(4 * leavesPerPiece);
         uint256 notice = _pdpRateLockup();
+        assertGt(notice, 0);
+        assertEq(notice, rate * DEFAULT_LOCKUP_PERIOD, "notice is a month at the rate");
         _startAndProveFirstPeriod();
         // the open period is not proven yet, so its payment goes back to the payer
         vm.roll(_deadline(0) + 100);
@@ -483,6 +486,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         uint256 earned = (_deadline(0) - createdAt) * rate;
         assertFalse(_rail().exists(), "rail terminated");
+        assertEq(_rail().available, 0, "rail emptied");
         assertEq(_balance(serviceProvider), FEES + earned + notice, "payee paid the proven period and the notice");
         assertEq(_balance(payer), FUNDED - FEES - earned - notice, "payer gets the reserve and the open period back");
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
@@ -493,6 +497,8 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     function testPayerAloneRefundsHeldPaymentWhosePeriodIsNotProven() public {
         uint256 rate = _rateForLeaves(4 * leavesPerPiece);
         uint256 notice = _pdpRateLockup();
+        assertGt(notice, 0);
+        assertEq(notice, rate * DEFAULT_LOCKUP_PERIOD, "notice is a month at the rate");
         _startProving();
         vm.roll(_deadline(0) - challengeWindow / 2);
         _settle();
@@ -510,6 +516,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
     function testPayerAloneBehindPaysTheNoticeButNoUnfundedEpoch() public {
         uint256 notice = _pdpRateLockup();
+        assertEq(notice, _rateForLeaves(4 * leavesPerPiece) * DEFAULT_LOCKUP_PERIOD, "notice is a month at the rate");
         uint256 withdrawn = _withdrawAll();
         uint256 locked = _rail().available;
         vm.roll(vm.getBlockNumber() + 100);

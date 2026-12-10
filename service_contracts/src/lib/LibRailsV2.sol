@@ -171,7 +171,8 @@ library LibRailsV2 {
     /// @param provenPeriods The data set's proven-period bitmap
     /// @param activationEpoch The data set's proving activation epoch
     /// @param provingPeriod The proving period length in epochs
-    /// @param fee The charge paid from the locks: the termination fee, or the notice when the payer leaves alone
+    /// @param fee The charge paid from the locks, at most the lifecycle reserve plus the rate lockup: the termination
+    /// fee, or the notice when the payer leaves alone
     /// @return settledUpTo The rail's settled epoch before terminateRail
     /// @return heldPayout Earlier held payment paid to the payee because its period is proven
     /// @return heldRefund Earlier held payment returned to the payer because its period is not proven
