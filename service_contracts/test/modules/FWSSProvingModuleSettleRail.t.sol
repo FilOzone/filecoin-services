@@ -563,11 +563,11 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payeeBefore = _payeeBalance();
         uint256 payerBefore = _payerBalance();
 
-        _expectSettled(dataSetId, railId, activationEpoch, midPeriod, provenPayment, 0, heldPayment);
+        // the payer's terminate skips the settle callback
         vm.prank(client);
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
-        // the payer's termination then forfeits everything left on the rail to the payee
+        // the payer's termination forfeits everything left on the rail to the payee
         assertEq(
             _payeeBalance() - payeeBefore,
             provenPayment + heldPayment + _locked(),
@@ -595,11 +595,11 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payeeBefore = _payeeBalance();
         uint256 payerBefore = _payerBalance();
 
-        _expectSettled(dataSetId, railId, quarter, midPeriod, 0, 0, heldPayment);
+        // the payer's terminate skips the settle callback
         vm.prank(client);
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
-        // the payer's termination then forfeits everything left on the rail to the payee
+        // the payer's termination forfeits everything left on the rail to the payee
         assertEq(
             _payeeBalance() - payeeBefore, heldPayment + _locked(), "the payee gets the held payment and the reserve"
         );
