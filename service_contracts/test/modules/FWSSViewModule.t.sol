@@ -86,7 +86,8 @@ contract FWSSViewModuleTest is Test {
                     lifecycleReserveBalance: uint96(80 + id),
                     // Sets the bit above lifecycleReserveBalance so decoders must mask it out.
                     pieceRemovalsPending: id == 2,
-                    storageTermsId: id == 1 ? bytes32(0) : bytes32(id)
+                    storageTermsId: id == 1 ? bytes32(0) : bytes32(id),
+                    pdpRateLockup: 90 + id
                 })
             );
         }
