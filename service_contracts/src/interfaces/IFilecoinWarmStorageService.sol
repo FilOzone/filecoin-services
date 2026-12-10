@@ -10,7 +10,7 @@ import {IFilecoinServiceMetadata} from "../IFilecoinServiceMetadata.sol";
 import {ServiceProviderRegistry} from "../ServiceProviderRegistry.sol";
 import {DataSetInfoView, DataSetInfoViewV2, DataSetStatus} from "../lib/FWSSViewTypes.sol";
 import {PriceList} from "../lib/PriceList.sol";
-import {StorageTerms} from "../lib/StorageTerms.sol";
+import {StorageTerms, StorageTermsFees, StorageTermsV2} from "../lib/StorageTerms.sol";
 import {FWSSDataSetModule} from "../modules/FWSSDataSetModule.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 import {IValidator} from "@fws-payments/FilecoinPayV1.sol";
@@ -82,6 +82,7 @@ interface IFilecoinWarmStorageService is IFilecoinServiceMetadata, IPDPProvingSc
     );
     event StorageTermsDisabled(bytes32 indexed storageTermsId);
     event StorageTermsRegistered(bytes32 indexed storageTermsId, StorageTerms terms);
+    event StorageTermsV2Registered(bytes32 indexed storageTermsId, StorageTermsV2 terms);
     event UpgradeAnnounced(FWSSStorage.PlannedUpgrade plannedUpgrade);
 
     error AddressEmptyCode(address target);
@@ -234,7 +235,12 @@ interface IFilecoinWarmStorageService is IFilecoinServiceMetadata, IPDPProvingSc
     function getProvingPeriodForEpoch(uint256 dataSetId, uint256 epoch) external view returns (uint256);
     function getServicePrice() external view returns (FWSSDataSetModule.ServicePricing memory pricing);
     function getStorageTerms(bytes32 storageTermsId) external view returns (StorageTerms memory terms, bool enabled);
+    function getStorageTermsFees(bytes32 storageTermsId)
+        external
+        view
+        returns (uint8 version, StorageTermsFees memory fees, uint256 feeDivisor);
     function getStorageTermsId(StorageTerms calldata terms) external pure returns (bytes32);
+    function getStorageTermsIdV2(StorageTermsV2 calldata terms) external pure returns (bytes32);
     function hasBeenProvenRecently(uint256 dataSetId) external view returns (bool);
     function implementation(bytes4 selector) external view returns (address delegate);
     function isProviderApproved(uint256 providerId) external view returns (bool);
@@ -249,6 +255,7 @@ interface IFilecoinWarmStorageService is IFilecoinServiceMetadata, IPDPProvingSc
     function provingDeadline(uint256 setId) external view returns (uint256);
     function railToDataSet(uint256 railId) external view returns (uint256);
     function registerStorageTerms(StorageTerms calldata terms) external returns (bytes32 storageTermsId);
+    function registerStorageTermsV2(StorageTermsV2 calldata terms) external returns (bytes32 storageTermsId);
     function removeApprovedProvider(uint256 providerId, uint256 index) external;
     function renounceOwnership() external;
     function retargetDataSetPayee(uint256 dataSetId) external;

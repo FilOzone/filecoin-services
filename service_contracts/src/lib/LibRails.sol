@@ -7,7 +7,6 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CDN_LOCKUP_PERIOD,
-    DATASET_FEE_PER_MONTH,
     DEFAULT_CACHE_MISS_LOCKUP_AMOUNT,
     DEFAULT_CDN_LOCKUP_AMOUNT,
     DEFAULT_LOCKUP_PERIOD,
@@ -55,18 +54,19 @@ library LibRails {
     /// @param payer The address of the payer
     /// @param includeCDN Whether to include fixed CDN/cache-miss lockups in the requirement checks
     /// @param tokenDecimals The selected currency's precision
-    /// @param lifecycleReserve The scaled lifecycle reserve seeded into the PDP rail
+    /// @param lifecycleReserve The lifecycle reserve seeded into the PDP rail
+    /// @param datasetFeePerMonth The selected terms' monthly per-dataset fee in the currency's smallest unit
     function validatePayerOperatorApprovalAndFunds(
         FilecoinPayV1 payments,
         IERC20 token,
         address payer,
         bool includeCDN,
         uint8 tokenDecimals,
-        uint256 lifecycleReserve
+        uint256 lifecycleReserve,
+        uint256 datasetFeePerMonth
     ) internal view {
         // Required capacity: lifecycle reserve plus per-dataset fee lockup at the default period.
         // Multiply-first avoids per-epoch truncation and is conservative versus the actual rail lockup.
-        uint256 datasetFeePerMonth = StoragePricing.scaleAmount(DATASET_FEE_PER_MONTH, tokenDecimals);
         uint256 requiredLockup = (datasetFeePerMonth * DEFAULT_LOCKUP_PERIOD) / EPOCHS_PER_MONTH + lifecycleReserve;
 
         // If CDN is enabled, include the fixed cache-miss and CDN lockup amounts
@@ -115,6 +115,22 @@ library LibRails {
         );
     }
 
+    /// @notice Lifecycle reserve to seed on a new PDP rail that starts with `pending` fees owed.
+    /// @dev Applies the replenishReserveIfNeeded rule at creation: the scaled target, plus `pending` when paying it
+    ///      would leave less than the replenish threshold. The default create fee never crosses the threshold.
+    function initialLifecycleReserve(uint96 pending, uint8 tokenDecimals) internal pure returns (uint96) {
+        uint256 target = StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, tokenDecimals);
+        if (target >= uint256(pending) + StoragePricing.scaleAmount(REPLENISH_THRESHOLD, tokenDecimals)) {
+            return uint96(target);
+        }
+        uint256 seeded = target + pending;
+        require(seeded <= type(uint96).max);
+        return uint96(seeded);
+    }
+
+    /// @param tokenDecimals The selected currency's precision
+    /// @param datasetFeePerMonth The selected terms' monthly per-dataset fee in the token's smallest unit
+    /// @param lifecycleReserve The lifecycle reserve to seed into the PDP rail, from initialLifecycleReserve
     function createRails(
         FilecoinPayV1 payments,
         uint256 dataSetId,
@@ -122,13 +138,16 @@ library LibRails {
         address payer,
         address payee,
         address filBeamBeneficiaryAddress,
-        uint8 tokenDecimals
+        uint8 tokenDecimals,
+        uint256 datasetFeePerMonth,
+        uint256 lifecycleReserve
     ) internal returns (uint256 pdpRailId, uint256 cacheMissRailId, uint256 cdnRailId) {
         bool hasCDN = filBeamBeneficiaryAddress != address(0);
-        uint256 lifecycleReserve = StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, tokenDecimals);
         // Validate payer has sufficient funds and operator approvals to cover the required lockup
         // If CDN is enabled, validation must account for the additional fixed lockup amounts
-        validatePayerOperatorApprovalAndFunds(payments, token, payer, hasCDN, tokenDecimals, lifecycleReserve);
+        validatePayerOperatorApprovalAndFunds(
+            payments, token, payer, hasCDN, tokenDecimals, lifecycleReserve, datasetFeePerMonth
+        );
 
         pdpRailId = payments.createRail(
             token, // token address

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 pragma solidity 0.8.37;
 
-import {StorageTerms, StorageTermsRecord} from "./StorageTerms.sol";
+import {StorageTerms, StorageTermsRecord, StorageTermsV2} from "./StorageTerms.sol";
 import {STORAGE_PRICE_PER_TIB_PER_MONTH, TOKEN_DECIMALS} from "./PriceListUSDFC.sol";
 
 library LibStorageTerms {
@@ -9,6 +9,7 @@ library LibStorageTerms {
     // keccak256(abi.encode(uint256(keccak256("filecoin.FWSS.StorageTerms")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 internal constant STORAGE_LOCATION = 0xffe2107a587f9a58b0aaa87110a43c1dc6de9e3d39b63f9be37b80538b60ff00;
     bytes32 internal constant STORAGE_TERMS_TYPEHASH = keccak256("filecoin.FWSS.StorageTerms.v1");
+    bytes32 internal constant STORAGE_TERMS_V2_TYPEHASH = keccak256("filecoin.FWSS.StorageTerms.v2");
 
     /// @custom:storage-location erc7201:filecoin.FWSS.StorageTerms
     struct Storage {
@@ -43,6 +44,12 @@ library LibStorageTerms {
         }
     }
 
+    /// @dev Hashes the type hash followed by the ten static words of `terms` (eleven words in all), fees last in
+    ///      declaration order.
+    function getStorageTermsIdV2(StorageTermsV2 calldata terms) internal pure returns (bytes32) {
+        return keccak256(abi.encode(STORAGE_TERMS_V2_TYPEHASH, terms));
+    }
+
     function get(bytes32 id) internal view returns (StorageTerms memory terms, bool enabled) {
         StorageTermsRecord storage record = getRecord(id);
         terms = StorageTerms({
@@ -68,6 +75,25 @@ library LibStorageTerms {
             record.version = 1;
             record.salt = terms.salt;
             record.pricePerTiBPerMonth = terms.pricePerTiBPerMonth;
+        }
+        record.enabled = true;
+    }
+
+    function registerV2(StorageTermsV2 calldata terms) internal returns (bytes32 id) {
+        id = getStorageTermsIdV2(terms);
+        StorageTermsRecord storage record = _storage().records[id];
+        if (record.version == 0) {
+            record.token = terms.token;
+            record.tokenDecimals = terms.tokenDecimals;
+            record.version = 2;
+            record.salt = terms.salt;
+            record.pricePerTiBPerMonth = terms.pricePerTiBPerMonth;
+            record.datasetFeePerMonth = terms.fees.datasetFeePerMonth;
+            record.addPiecesBaseFee = terms.fees.addPiecesBaseFee;
+            record.addPiecesPerPieceFee = terms.fees.addPiecesPerPieceFee;
+            record.createDataSetFee = terms.fees.createDataSetFee;
+            record.schedulePieceRemovalsFee = terms.fees.schedulePieceRemovalsFee;
+            record.terminateFee = terms.fees.terminateFee;
         }
         record.enabled = true;
     }

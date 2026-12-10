@@ -2562,6 +2562,67 @@
   },
   {
     "type": "function",
+    "name": "getStorageTermsFees",
+    "inputs": [
+      {
+        "name": "storageTermsId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "version",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "fees",
+        "type": "tuple",
+        "internalType": "struct StorageTermsFees",
+        "components": [
+          {
+            "name": "datasetFeePerMonth",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "createDataSetFee",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "addPiecesBaseFee",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "addPiecesPerPieceFee",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "schedulePieceRemovalsFee",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "terminateFee",
+            "type": "uint96",
+            "internalType": "uint96"
+          }
+        ]
+      },
+      {
+        "name": "feeDivisor",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getStorageTermsId",
     "inputs": [
       {
@@ -2603,6 +2664,84 @@
   },
   {
     "type": "function",
+    "name": "getStorageTermsIdV2",
+    "inputs": [
+      {
+        "name": "terms",
+        "type": "tuple",
+        "internalType": "struct StorageTermsV2",
+        "components": [
+          {
+            "name": "token",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "tokenDecimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "pricePerTiBPerMonth",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "fees",
+            "type": "tuple",
+            "internalType": "struct StorageTermsFees",
+            "components": [
+              {
+                "name": "datasetFeePerMonth",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "createDataSetFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "addPiecesBaseFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "addPiecesPerPieceFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "schedulePieceRemovalsFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "terminateFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
     "name": "registerStorageTerms",
     "inputs": [
       {
@@ -2629,6 +2768,84 @@
             "name": "pricePerTiBPerMonth",
             "type": "uint96",
             "internalType": "uint96"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "storageTermsId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "registerStorageTermsV2",
+    "inputs": [
+      {
+        "name": "terms",
+        "type": "tuple",
+        "internalType": "struct StorageTermsV2",
+        "components": [
+          {
+            "name": "token",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "tokenDecimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "pricePerTiBPerMonth",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "fees",
+            "type": "tuple",
+            "internalType": "struct StorageTermsFees",
+            "components": [
+              {
+                "name": "datasetFeePerMonth",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "createDataSetFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "addPiecesBaseFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "addPiecesPerPieceFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "schedulePieceRemovalsFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "terminateFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              }
+            ]
           }
         ]
       }
@@ -2690,6 +2907,84 @@
             "name": "pricePerTiBPerMonth",
             "type": "uint96",
             "internalType": "uint96"
+          }
+        ]
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "StorageTermsV2Registered",
+    "inputs": [
+      {
+        "name": "storageTermsId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "terms",
+        "type": "tuple",
+        "indexed": false,
+        "internalType": "struct StorageTermsV2",
+        "components": [
+          {
+            "name": "token",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "tokenDecimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "pricePerTiBPerMonth",
+            "type": "uint96",
+            "internalType": "uint96"
+          },
+          {
+            "name": "fees",
+            "type": "tuple",
+            "internalType": "struct StorageTermsFees",
+            "components": [
+              {
+                "name": "datasetFeePerMonth",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "createDataSetFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "addPiecesBaseFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "addPiecesPerPieceFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "schedulePieceRemovalsFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              },
+              {
+                "name": "terminateFee",
+                "type": "uint96",
+                "internalType": "uint96"
+              }
+            ]
           }
         ]
       }

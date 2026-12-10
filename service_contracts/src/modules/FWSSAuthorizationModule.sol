@@ -15,16 +15,11 @@ import {
     MAX_TERMINATE_SERVICE_EXTRA_DATA_SIZE,
     MAX_VALUE_LENGTH
 } from "../lib/FWSSConstants.sol";
-import {
-    ADD_PIECES_BASE_FEE,
-    ADD_PIECES_PER_PIECE_FEE,
-    DEFAULT_LOCKUP_PERIOD,
-    SCHEDULE_PIECE_REMOVALS_FEE,
-    TERMINATE_FEE
-} from "../lib/PriceListUSDFC.sol";
+import {DEFAULT_LOCKUP_PERIOD} from "../lib/PriceListUSDFC.sol";
 import {LibRails} from "../lib/LibRails.sol";
 import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
 import {StoragePricing} from "../lib/StoragePricing.sol";
+import {StorageTermsFees, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {FWSSEIP712} from "../lib/FWSSEIP712.sol";
 import {FWSSPDPVerifier} from "../lib/FWSSPDPVerifier.sol";
 import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
@@ -137,11 +132,10 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier {
             dataSetId, payer, info.clientDataSetId, pieceData, nonce, metadataKeys, metadataValues, signature
         );
 
+        (StorageTermsFees memory fees, uint256 feeDivisor) = _feeSchedule(info);
         uint96 pending = _addPendingFee(
             info.pendingOneTimePayments,
-            StoragePricing.scaleAmount(
-                ADD_PIECES_BASE_FEE + pieceData.length * ADD_PIECES_PER_PIECE_FEE, _tokenDecimals(info)
-            )
+            (uint256(fees.addPiecesBaseFee) + pieceData.length * fees.addPiecesPerPieceFee) / feeDivisor
         );
         uint96 reserveBalance = info.lifecycleReserveBalance;
 
@@ -226,11 +220,11 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier {
         // Verify the signature
         verifySchedulePieceRemovalsSignature(dataSetId, payer, info.clientDataSetId, pieceIds, signature);
 
-        uint96 newPending = _addPendingFee(
-            info.pendingOneTimePayments, StoragePricing.scaleAmount(SCHEDULE_PIECE_REMOVALS_FEE, _tokenDecimals(info))
-        );
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        (StorageTermsFees memory fees, uint256 feeDivisor) = StoragePricing.feeSchedule(terms);
+        uint96 newPending = _addPendingFee(info.pendingOneTimePayments, fees.schedulePieceRemovalsFee / feeDivisor);
         info.lifecycleReserveBalance = paymentContract.replenishReserveIfNeeded(
-            info.pdpRailId, info.pdpEndEpoch, info.lifecycleReserveBalance, newPending, _tokenDecimals(info)
+            info.pdpRailId, info.pdpEndEpoch, info.lifecycleReserveBalance, newPending, terms.tokenDecimals
         );
         info.pendingOneTimePayments = newPending;
 
@@ -267,9 +261,8 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier {
             bytes memory signature = abi.decode(extraData, (bytes));
             approver = verifyTerminateServiceSignature(info.payer, dataSetId, signature);
             immediateTermination = true;
-            info.pendingOneTimePayments = _addPendingFee(
-                info.pendingOneTimePayments, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info))
-            );
+            (StorageTermsFees memory fees, uint256 feeDivisor) = _feeSchedule(info);
+            info.pendingOneTimePayments = _addPendingFee(info.pendingOneTimePayments, fees.terminateFee / feeDivisor);
         } else {
             require(
                 msg.sender == info.payer || callerIsWorker,
@@ -324,8 +317,12 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier {
         require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
     }
 
-    function _tokenDecimals(DataSetInfo storage info) private view returns (uint8) {
-        return LibStorageTerms.getRecord(info.storageTermsId).tokenDecimals;
+    function _feeSchedule(DataSetInfo storage info)
+        private
+        view
+        returns (StorageTermsFees memory fees, uint256 feeDivisor)
+    {
+        return StoragePricing.feeSchedule(LibStorageTerms.getRecord(info.storageTermsId));
     }
 
     function _addPendingFee(uint96 pending, uint256 fee) private pure returns (uint96) {

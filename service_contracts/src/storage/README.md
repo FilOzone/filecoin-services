@@ -24,17 +24,26 @@ read zero, the independent immutable legacy terms record. No legacy root slot mo
 The catalogue is a mapping from `bytes32` IDs to `StorageTermsRecord` in the
 ERC-7201 namespace `filecoin.FWSS.StorageTerms`, rooted at
 `0xffe2107a587f9a58b0aaa87110a43c1dc6de9e3d39b63f9be37b80538b60ff00`.
-Each mapping entry occupies three slots:
+Each mapping entry occupies six slots:
 
 | Relative slot | Contents (byte offsets from least-significant byte) |
 |---|---|
 | 0 | `address token` 0–19; `uint8 tokenDecimals` 20; `uint8 version` 21; `bool enabled` 22; unused 23–31 |
 | 1 | `bytes32 salt` |
-| 2 | `uint96 pricePerTiBPerMonth` 0–11; unused 12–31 |
+| 2 | `uint96 pricePerTiBPerMonth` 0–11; `uint96 datasetFeePerMonth` 12–23; unused 24–31 |
+| 3 | `uint96 addPiecesBaseFee` 0–11; `uint96 addPiecesPerPieceFee` 12–23; unused 24–31 |
+| 4 | `uint96 createDataSetFee` 0–11; `uint96 schedulePieceRemovalsFee` 12–23; unused 24–31 |
+| 5 | `uint96 terminateFee` 0–11; unused 12–31 |
 
 Unused bytes are not declared as reserved fields. Future fields may occupy them
 only if existing offsets and widths remain unchanged. Version zero means
-unregistered; current registered definitions have version one.
+unregistered. Version one records charge the `PriceListUSDFC` fee constants
+scaled to the token's decimals; their fee fields are zero and never read.
+Version two records charge the fee fields as stored, in the token's smallest
+unit. Records written before the fee fields existed are version one and read
+zero there.
+`datasetFeePerMonth` shares slot 2 with the price, so a rate update reads one
+slot.
 
 Record zero is initialized from the deployment's legacy currency and is not an
 alias or pointer to an ordinary record. Every ordinary definition, including the

@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+
+- Version 2 storage terms carry their own fee schedule: a monthly data set fee and create, add-pieces base and per-piece, schedule-removals and terminate fees, in the token's smallest unit and allowed to be zero. The owner registers them with `registerStorageTermsV2`, and `getStorageTermsIdV2` computes their ID under the `filecoin.FWSS.StorageTerms.v2` type hash. `getStorageTermsFees(storageTermsId)` reports the fees any terms charge, and registration emits `StorageTermsV2Registered`. Version 1 terms, including record zero, keep their IDs and charge the default fees as before. Creation payloads and signatures are unchanged ([#701](https://github.com/FilOzone/filecoin-services/issues/701)).
+
 ### Fixed
 
 - `LibSignatureVerification.recoverSigner` reverts with `SignatureRecoveryFailed()` when a signature recovers to the zero address, so FWSS never looks up `address(0)` as a session key. `ServiceProviderRegistry` already rejected this case.

@@ -28,6 +28,8 @@ uint256 constant DEFAULT_CACHE_MISS_LOCKUP_AMOUNT = (3 * 10 ** TOKEN_DECIMALS) /
 uint256 constant SERVICE_COMMISSION_BPS = 0;
 
 // Operation fees (one-time, paid from the lifecycle reserve on the PDP rail).
+// These and DATASET_FEE_PER_MONTH are the default schedule charged by version 1 storage terms, scaled to the
+// token's decimals. Version 2 storage terms carry their own schedule (StorageTermsFees).
 // Recalibrated 2026-08: 10x headroom at the post-FIP-0115-era effective gas price
 // (1.912M attoFIL/gas, tx-weighted average 2026-05-27..2026-08-17), gas measured on the
 // with-metadata path, plus a 150M-gas budget for the per-data-set authorizer (#536)
