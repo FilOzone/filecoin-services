@@ -360,13 +360,6 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
 
         uint256 pdpRailId = RailId.unwrap(railId);
         uint256 dataSetId = railToDataSet[pdpRailId];
-        // The payer ends the rail through terminateService, which pays the payee as the payer's own exit would.
-        if (LibRailsV2.isPayerExit(pdpRailId)) {
-            uint256 exitPayout = prevBalance + addsBalance;
-            emit PDPPaymentSettled(dataSetId, pdpRailId, prevSettledEpoch, settledUpTo, exitPayout, 0, 0);
-            return _settlementScript(0, exitPayout);
-        }
-
         DataSetInfo storage info = dataSetInfo[dataSetId];
         uint256 locked = info.lifecycleReserveBalance + info.pdpRateLockup;
         uint256 heldAmount = prevBalance > locked ? prevBalance - locked : 0;

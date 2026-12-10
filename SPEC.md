@@ -181,7 +181,7 @@ lockupRequired = finalRate × EPOCHS_PER_MONTH
 
 FilecoinPayV2 has no lockup period, so FWSS locks `rate × DEFAULT_LOCKUP_PERIOD` on the PDP rail itself and moves the lock whenever it changes the rate.
 FWSS records the lock in `DataSetInfo.pdpRateLockup`, so a later change of `DEFAULT_LOCKUP_PERIOD` moves each rail's lock by the difference at its next rate change.
-Termination by consent returns that lock to the payer, and the payer's own exit pays it to the payee.
+Termination by consent returns that lock to the payer; when the payer leaves alone, through FWSS or on FilecoinPayV2 directly, the lock pays the payee.
 What the service provider's one-sided termination does with it is not settled yet.
 An empty dataset has zero streaming lockup and retains its fixed lifecycle reserve.
 On FilecoinPayV1, creation also requires approval and available-funds headroom for the scaled monthly dataset fee, anticipating later piece additions.
@@ -299,9 +299,11 @@ As on FilecoinPayV1, it leaves the CDN rails for `terminateCDNService`.
 FWSS sets `pdpEndEpoch` to the current block first, then settles the PDP rail, so the `settleRail` callback pays the proven epochs the payer funded.
 No proof can follow the end epoch, so from then on the callback returns to the payer what it would hold for an open proving period, as on FilecoinPayV1.
 When the settlement advances no epoch, FilecoinPayV2 runs no callback, and FWSS resolves the payment that an earlier callback held: it pays the payee if that period is proven and returns it to the payer otherwise, and emits `PDPPaymentSettled`.
-FWSS then pays the scaled terminate fee from the lifecycle reserve to the payee, returns the rest of the rail's balance to the payer and terminates the rail, which FilecoinPayV2 deletes.
+FWSS then pays a charge to the payee, returns the rest of the rail's balance to the payer and terminates the rail, which FilecoinPayV2 deletes.
+With consent the charge is the scaled terminate fee from the lifecycle reserve.
+When the payer leaves alone it is the notice, a month at the current rate, which the rail already locks as `pdpRateLockup`; the lifecycle reserve returns to the payer.
 The returned balance can let `terminateRail` settle epochs the payer had not funded; the callback pays the proven ones and returns the rest, so the empty rail pays nothing as debt.
-FWSS emits `PDPPaymentTerminated`.
+FWSS emits `PDPPaymentTerminated` and `ServiceTerminated`.
 From then on FWSS rejects added pieces, scheduled removals and proofs, including a proof in the termination block, and a `nextProvingPeriod` in the same block leaves the rail alone.
 `dataSetDeleted` can follow in the same block.
 The payer can also end the PDP rail on FilecoinPayV2 directly, which FWSS cannot block.
@@ -309,9 +311,7 @@ FilecoinPayV2 then settles the rail without the `settleRail` callback and pays t
 FWSS gets no notice of it.
 The next `terminateService`, `possessionProven`, `nextProvingPeriod` or `dataSetDeleted` finds the rail gone, sets `pdpEndEpoch` to the current block, clears the lifecycle reserve and the rate lockup, and emits `PDPPaymentTerminated` but no `ServiceTerminated`, since no approver ended the service through FWSS.
 A proof that finds the rail gone earns nothing, and adding pieces or scheduling removals reverts with FilecoinPayV2's `RailNotCreated`.
-`terminateService` by the payer alone gives the same result as that direct exit.
-FWSS pays the payee the rail's whole balance, then terminates the rail while its `settleRail` callback pays out the payment accrued since the last settlement without checking proofs.
-It emits `PDPPaymentTerminated` and `ServiceTerminated`, and the terminate fee is not charged on top.
+That direct exit is the payer's way out when FWSS cannot act; through `terminateService` the payer pays only the notice and the proven epochs.
 `dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set while either of its CDN rails is live, so their lockup is not stranded; `terminateCDNService` or the payer ends them first.
 The abandonment path of `dataSetDeleted` reverts with `UnsupportedPayVersion` until it supports FilecoinPayV2.
 

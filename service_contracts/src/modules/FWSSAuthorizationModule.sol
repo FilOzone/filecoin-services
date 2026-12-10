@@ -318,9 +318,13 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
                 Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
             );
             if (immediateTermination) {
-                _closePdpRailV2(dataSetId, info, StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info)));
+                uint256 terminateFee = StoragePricing.scaleAmount(TERMINATE_FEE, _tokenDecimals(info));
+                uint256 reserve = info.lifecycleReserveBalance;
+                _closePdpRailV2(dataSetId, info, terminateFee < reserve ? terminateFee : reserve);
             } else {
-                _exitPdpRailV2(dataSetId, info);
+                // The payer alone pays the notice instead of the fee: a month at the current rate, which the rail
+                // already locks.
+                _closePdpRailV2(dataSetId, info, info.pdpRateLockup);
             }
 
             emit ServiceTerminated(approver, dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
@@ -380,22 +384,17 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         emit LifecycleReserveToppedUp(dataSetId, increase, newBalance);
     }
 
-    /// @notice Ends a FilecoinPayV2 data set's payment at once, charging the termination fee from its reserve
+    /// @notice Ends a FilecoinPayV2 data set's payment at once, paying the proven epochs and a charge from the rail's
+    /// locks to the payee and returning the rest to the payer
     /// @param dataSetId The data set to terminate
     /// @param info The data set's stored info
-    /// @param terminateFee The termination fee in the data set's currency
-    function _closePdpRailV2(uint256 dataSetId, DataSetInfo storage info, uint256 terminateFee) private {
+    /// @param charge The termination fee with consent, or the notice when the payer leaves alone
+    function _closePdpRailV2(uint256 dataSetId, DataSetInfo storage info, uint256 charge) private {
         // Set before the close, so its settleRail callbacks refund what they would hold for a proof that cannot come.
         info.pdpEndEpoch = block.number;
 
-        uint256 reserve = info.lifecycleReserveBalance;
         (uint256 settledUpTo, uint256 heldPayout, uint256 heldRefund) = filecoinPayV2.closePdpRail(
-            dataSetId,
-            info,
-            provenPeriods[dataSetId],
-            provingActivationEpoch[dataSetId],
-            maxProvingPeriod,
-            terminateFee < reserve ? terminateFee : reserve
+            dataSetId, info, provenPeriods[dataSetId], provingActivationEpoch[dataSetId], maxProvingPeriod, charge
         );
         if (heldPayout != 0 || heldRefund != 0) {
             emit PDPPaymentSettled(dataSetId, info.pdpRailId, settledUpTo, settledUpTo, heldPayout, heldRefund, 0);
@@ -403,17 +402,6 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
 
         info.lifecycleReserveBalance = 0;
         info.pdpRateLockup = 0;
-
-        emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
-    }
-
-    /// @notice Ends a FilecoinPayV2 data set's payment for its payer alone, paying the payee as the payer's own exit on
-    /// FilecoinPayV2 would
-    /// @param dataSetId The data set to terminate
-    /// @param info The data set's stored info
-    function _exitPdpRailV2(uint256 dataSetId, DataSetInfo storage info) private {
-        filecoinPayV2.exitPdpRail(dataSetId, info);
-        LibRailsV2.endPdpPayment(info);
 
         emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
     }

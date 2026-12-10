@@ -32,9 +32,6 @@ library LibRailsV2 {
     using RailIdLibrary for Stream;
     using RailIdLibrary for StreamState;
 
-    // Transient: the PDP rail exitPdpRail is terminating, which settleRail pays out without proofs
-    bytes32 private constant PAYER_EXIT_SLOT = keccak256("filecoin-warm-storage-service.pdp-rail.payer-exit");
-
     error DataSetIdTooLarge(uint256 dataSetId);
     error RateTooLarge(uint256 rate);
 
@@ -162,8 +159,8 @@ library LibRailsV2 {
         emit RailRateUpdated(dataSetId, info.pdpRailId, newRate);
     }
 
-    /// @notice Ends a data set's PDP rail at once: pays the proven epochs the payer funded and the termination fee to
-    /// the payee, returns the rest of the rail's balance to the payer, and terminates the rail
+    /// @notice Ends a data set's PDP rail at once: pays the proven epochs the payer funded and a charge from the locks
+    /// to the payee, returns the rest of the rail's balance to the payer, and terminates the rail
     /// @dev The caller sets pdpEndEpoch first, so every settleRail callback during the close refunds what it would
     /// hold, and keeps the lifecycle reserve and the rate lockup recorded until the close returns, so the callbacks do
     /// not count them as held payment. Emptying the rail before terminateRail stops it from paying unsettled epochs out
@@ -174,7 +171,7 @@ library LibRailsV2 {
     /// @param provenPeriods The data set's proven-period bitmap
     /// @param activationEpoch The data set's proving activation epoch
     /// @param provingPeriod The proving period length in epochs
-    /// @param fee The termination fee, at most the rail's lifecycle reserve
+    /// @param fee The charge paid from the locks: the termination fee, or the notice when the payer leaves alone
     /// @return settledUpTo The rail's settled epoch before terminateRail
     /// @return heldPayout Earlier held payment paid to the payee because its period is proven
     /// @return heldRefund Earlier held payment returned to the payer because its period is not proven
@@ -222,52 +219,6 @@ library LibRailsV2 {
         }
 
         payments.terminateRail(address(this), payer, payee, nonce, tokenId);
-    }
-
-    /// @notice Ends a data set's PDP rail for its payer alone with the payer's own exit on FilecoinPayV2: the payee gets
-    /// the rail's whole balance and the payment accrued since the last settlement, proven or not
-    /// @dev An operator's terminateRail returns the balance to the payer and settles the accrued payment through
-    /// settleRail, so the balance leaves first and settleRail pays the accrued payment out whole while the payer-exit
-    /// mark names the rail.
-    /// @param payments The FilecoinPayV2 contract instance
-    /// @param dataSetId The data set the PDP rail pays for
-    /// @param info The data set's record
-    function exitPdpRail(FilecoinPayV2 payments, uint256 dataSetId, FWSSStorage.DataSetInfo storage info) internal {
-        address token = LibStorageTerms.getRecord(info.storageTermsId).token;
-        address payer = info.payer;
-        address payee = info.payee;
-        uint64 nonce = pdpRailNonce(dataSetId);
-        uint256 pdpRailId = info.pdpRailId;
-
-        uint256 available = RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(pdpRailId)).available;
-        if (available != 0) {
-            payments.executeScript(
-                NONE, newScript().setToken(token).setRail(payer, payee, nonce).disburse(uint128(available)).build()
-            );
-        }
-
-        _setPayerExit(pdpRailId);
-        payments.terminateRail(address(this), payer, payee, nonce, uint256(uint160(token)));
-        _setPayerExit(0);
-    }
-
-    /// @notice Reports whether the payer is ending this rail through FWSS, so settleRail pays out without proofs
-    /// @param pdpRailId The PDP rail settleRail arbitrates
-    /// @return True while exitPdpRail terminates this rail
-    function isPayerExit(uint256 pdpRailId) internal view returns (bool) {
-        bytes32 slot = PAYER_EXIT_SLOT;
-        uint256 exiting;
-        assembly ("memory-safe") {
-            exiting := tload(slot)
-        }
-        return exiting == pdpRailId;
-    }
-
-    function _setPayerExit(uint256 pdpRailId) private {
-        bytes32 slot = PAYER_EXIT_SLOT;
-        assembly ("memory-safe") {
-            tstore(slot, pdpRailId)
-        }
     }
 
     /// @notice Records a FilecoinPayV2 data set as ended at this block when its PDP rail is gone, as after the payer

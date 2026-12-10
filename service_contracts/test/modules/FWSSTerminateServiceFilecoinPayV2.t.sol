@@ -163,29 +163,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         pdpServiceWithPayments.terminateService(dataSetId, "");
     }
 
-    /// @dev Ends the rail both ways from the same state and returns the balances each leaves the payer and the payee.
-    function _exitBothWays()
-        private
-        returns (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss)
-    {
-        uint256 snapshot = vm.snapshotState();
-        _payerEndsRail(dataSetId);
-        (payerDirect, payeeDirect) = (_balance(payer), _balance(serviceProvider));
-        vm.revertToState(snapshot);
-
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
-        vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.ServiceTerminated(payer, dataSetId, pdpRailId, 0, 0);
-        _payerTerminatesService();
-        (payerFwss, payeeFwss) = (_balance(payer), _balance(serviceProvider));
-
-        assertFalse(_rail().exists(), "rail terminated");
-        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
-        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
-        assertEq(_pdpRateLockup(), 0, "rate lockup cleared");
-    }
-
     function _withdrawAll() private returns (uint256 amount) {
         amount = _balance(payer);
         vm.prank(payer);
@@ -491,46 +468,57 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _scheduleRemoval();
     }
 
-    function testPayerTerminateServiceMatchesThePayersExitWithUnsettledProvenFaultedAndOpenPeriods() public {
-        _startProving();
-        vm.roll(_deadline(0) - challengeWindow / 2);
-        _prove(dataSetId);
-        // periods 1 and 2 fault, period 3 is open; nothing settled since creation
-        vm.roll(_deadline(2) + 100);
+    function testPayerAlonePaysNoticeAndProvenEpochsAndRefundsTheRest() public {
+        uint256 rate = _rateForLeaves(4 * leavesPerPiece);
+        uint256 notice = _pdpRateLockup();
+        _startAndProveFirstPeriod();
+        // the open period is not proven yet, so its payment goes back to the payer
+        vm.roll(_deadline(0) + 100);
 
-        (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss) = _exitBothWays();
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit FWSSAuthorizationModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
+        vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
+        emit FWSSAuthorizationModule.ServiceTerminated(payer, dataSetId, pdpRailId, 0, 0);
+        _payerTerminatesService();
 
-        assertEq(payeeFwss, payeeDirect, "payee");
-        assertEq(payerFwss, payerDirect, "payer");
-        uint256 accrued = (vm.getBlockNumber() - createdAt) * _rateForLeaves(4 * leavesPerPiece);
-        assertGt(payeeFwss, FEES + accrued, "the payee gets every accrued epoch and the lock");
+        uint256 earned = (_deadline(0) - createdAt) * rate;
+        assertFalse(_rail().exists(), "rail terminated");
+        assertEq(_balance(serviceProvider), FEES + earned + notice, "payee paid the proven period and the notice");
+        assertEq(_balance(payer), FUNDED - FEES - earned - notice, "payer gets the reserve and the open period back");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
+        assertEq(_pdpRateLockup(), 0, "rate lockup cleared");
     }
 
-    function testPayerTerminateServiceMatchesThePayersExitWithHeldPaymentSettledThisBlock() public {
+    function testPayerAloneRefundsHeldPaymentWhosePeriodIsNotProven() public {
+        uint256 rate = _rateForLeaves(4 * leavesPerPiece);
+        uint256 notice = _pdpRateLockup();
         _startProving();
         vm.roll(_deadline(0) - challengeWindow / 2);
         _settle();
+        uint256 held = (vm.getBlockNumber() - createdAt) * rate;
 
-        (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss) = _exitBothWays();
+        vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
+        emit FWSSAuthorizationModule.PDPPaymentSettled(
+            dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), 0, held, 0
+        );
+        _payerTerminatesService();
 
-        assertEq(payeeFwss, payeeDirect, "payee");
-        assertEq(payerFwss, payerDirect, "payer");
+        assertEq(_balance(serviceProvider), FEES + notice, "payee gets only the notice");
+        assertEq(_balance(payer), FUNDED - FEES - notice, "payer gets the reserve and the held payment back");
     }
 
-    function testPayerTerminateServiceMatchesThePayersExitWhenThePayerIsBehind() public {
-        _startProving();
-        vm.roll(createdAt + 100);
-        _settle();
-        // the balance left funds settlement from the last settle to this block, so the exit settles part of the span
-        vm.roll(createdAt + 1000);
+    function testPayerAloneBehindPaysTheNoticeButNoUnfundedEpoch() public {
+        uint256 notice = _pdpRateLockup();
         uint256 withdrawn = _withdrawAll();
-        vm.roll(_deadline(29) + 300);
+        uint256 locked = _rail().available;
+        vm.roll(vm.getBlockNumber() + 100);
 
-        (uint256 payerDirect, uint256 payeeDirect, uint256 payerFwss, uint256 payeeFwss) = _exitBothWays();
+        _payerTerminatesService();
 
-        assertEq(payeeFwss, payeeDirect, "payee");
-        assertEq(payerFwss, payerDirect, "payer");
-        assertEq(payeeFwss + withdrawn, FUNDED, "the payee gets all the payer left");
+        assertEq(_balance(serviceProvider), FEES + notice, "unfunded epochs are not paid from the lock");
+        assertEq(_balance(payer), locked - notice, "payer gets the reserve back");
+        assertEq(_balance(payer) + withdrawn + _balance(serviceProvider), FUNDED);
     }
 
     function testPayerAloneWithCDNRailsEndsOnlyThePdpRail() public {
