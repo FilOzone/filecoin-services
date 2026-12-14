@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.37;
 
+import {Vm} from "forge-std/Test.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
@@ -13,6 +14,7 @@ import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
 import {DEFAULT_LOCKUP_PERIOD} from "../../src/lib/PriceListUSDFC.sol";
 import {DATA_SET_INFO_SLOT, RAIL_TO_DATA_SET_SLOT} from "../../src/lib/FilecoinWarmStorageServiceLayout.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
+import {afterPayV2Fee, payV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 
 contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
@@ -170,6 +172,13 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         emit FWSSProvingModule.PDPPaymentSettled(id, RailId.unwrap(rail), fromEpoch, toEpoch, payout, refund, held);
     }
 
+    function _assertNoSettledEvent() internal {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; i++) {
+            assertNotEq(logs[i].topics[0], FWSSProvingModule.PDPPaymentSettled.selector, "no settle callback ran");
+        }
+    }
+
     // Arbitration
 
     function testSettleRailCallback_AllEpochsProven() public {
@@ -183,7 +192,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payerBefore = _payerBalance();
         _settle();
 
-        assertEq(_payeeBalance(), 2 * maxProvingPeriod * RATE, "pays every proven epoch");
+        assertEq(_payeeBalance(), afterPayV2Fee(2 * maxProvingPeriod * RATE), "pays every proven epoch");
         assertEq(_payerBalance(), payerBefore, "refunds nothing");
         _assertHeld(0);
     }
@@ -201,7 +210,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         );
         _settle();
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "pays the proven period");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "pays the proven period");
         assertEq(_payerBalance(), payerBefore + maxProvingPeriod * RATE, "refunds the faulted period");
         _assertHeld(RATE);
     }
@@ -221,7 +230,9 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         _prove(0);
         vm.roll(_deadline(0));
         _settle();
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "the proof releases the held payment and the rest");
+        assertEq(
+            _payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "the proof releases the held payment and the rest"
+        );
         assertEq(_payerBalance(), payerBefore - (_deadline(0) - midPeriod) * RATE, "only the accrual drained the payer");
         _assertHeld(0);
     }
@@ -235,16 +246,16 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         _prove(0);
         vm.roll(_deadline(0));
         _settle();
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE);
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE));
 
         // same block: FilecoinPayV2 has nothing new to accrue and skips the callback
         _settle();
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "a repeated settle pays nothing");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "a repeated settle pays nothing");
 
         // next block: the new epoch belongs to the still open period 1 and is held, period 0 is not paid again
         vm.roll(_deadline(0) + 1);
         _settle();
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "the released period is not paid twice");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "the released period is not paid twice");
         _assertHeld(RATE);
     }
 
@@ -270,7 +281,11 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         filecoinPayV2.deposit(address(mockUSDFC), DEPOSIT);
         vm.stopPrank();
         _settle();
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "pays the held and the newly accrued proven epochs once");
+        assertEq(
+            _payeeBalance(),
+            afterPayV2Fee(maxProvingPeriod * RATE),
+            "pays the held and the newly accrued proven epochs once"
+        );
         _assertHeld(RATE);
     }
 
@@ -325,7 +340,9 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         _openPeriod(1);
         _settle();
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "the proof of period 0 releases its held payment");
+        assertEq(
+            _payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "the proof of period 0 releases its held payment"
+        );
         _assertHeld(RATE);
     }
 
@@ -345,7 +362,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payerBefore = _payerBalance();
         _settle();
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "the proven period 0 is paid");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "the proven period 0 is paid");
         assertEq(_payerBalance(), payerBefore + maxProvingPeriod * RATE, "only the faulted period 1 is refunded");
         _assertHeld(RATE);
     }
@@ -363,7 +380,11 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payerBefore = _payerBalance();
         _settle();
 
-        assertEq(_payeeBalance(), (_deadline(1) - challengeWindow / 2 - _deadline(0)) * RATE, "pays period 1 only");
+        assertEq(
+            _payeeBalance(),
+            afterPayV2Fee((_deadline(1) - challengeWindow / 2 - _deadline(0)) * RATE),
+            "pays period 1 only"
+        );
         assertEq(_payerBalance(), payerBefore + maxProvingPeriod * RATE, "refunds the faulted period 0");
         _assertHeld(0);
     }
@@ -376,10 +397,10 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         vm.roll(_deadline(1) + 1);
         _settle();
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "pays the proven period 0");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "pays the proven period 0");
         _assertHeld(RATE);
         assertEq(
-            _payeeBalance() + _payerBalance() + _held() + _locked(),
+            _payeeBalance() + payV2Fee(maxProvingPeriod * RATE) + _payerBalance() + _held() + _locked(),
             DEPOSIT,
             "every accrued epoch is paid, refunded or held, never taken from the reserve"
         );
@@ -421,7 +442,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payerBefore = _payerBalance();
         _settle();
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "pays the proven period");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "pays the proven period");
         assertEq(_payerBalance(), payerBefore + 100 * RATE, "refunds the epochs before activation");
         _assertHeld(0);
     }
@@ -511,7 +532,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
 
         assertEq(
             _payeeBalance(),
-            (midPeriod - activationEpoch) * RATE + (_deadline(0) - midPeriod) * 3 * RATE,
+            afterPayV2Fee((midPeriod - activationEpoch) * RATE + (_deadline(0) - midPeriod) * 3 * RATE),
             "each part of the period pays at its own rate"
         );
         _assertHeld(0);
@@ -531,7 +552,9 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payerBefore = _payerBalance();
         _settle();
 
-        assertEq(_payeeBalance(), heldAmount, "the proof releases the held payment with nothing new accrued");
+        assertEq(
+            _payeeBalance(), afterPayV2Fee(heldAmount), "the proof releases the held payment with nothing new accrued"
+        );
         assertEq(_payerBalance(), payerBefore);
         _assertHeld(0);
     }
@@ -545,7 +568,11 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         vm.prank(address(pdpServiceWithPayments));
         filecoinPayV2.modifyRate(client, payee, NONCE, token, 0);
 
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "settling for the rate change pays the proven period");
+        assertEq(
+            _payeeBalance(),
+            afterPayV2Fee(maxProvingPeriod * RATE),
+            "settling for the rate change pays the proven period"
+        );
         assertEq(IExtsload(address(filecoinPayV2)).getRail(railId).incomingRate, 0);
         _assertHeld(0);
     }
@@ -563,14 +590,16 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payeeBefore = _payeeBalance();
         uint256 payerBefore = _payerBalance();
 
-        _expectSettled(dataSetId, railId, activationEpoch, midPeriod, provenPayment, 0, heldPayment);
+        // the payer's terminate skips the settle callback
+        vm.recordLogs();
         vm.prank(client);
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
+        _assertNoSettledEvent();
 
-        // the payer's termination then forfeits everything left on the rail to the payee
+        // the payer's termination forfeits everything to the payee: the accrual and then the rail's balance
         assertEq(
             _payeeBalance() - payeeBefore,
-            provenPayment + heldPayment + _locked(),
+            afterPayV2Fee(provenPayment + heldPayment) + afterPayV2Fee(_locked()),
             "the payee gets the proven period, the held payment and the reserve"
         );
         assertEq(_payerBalance(), payerBefore, "the payer gets nothing back");
@@ -585,7 +614,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 quarter = _deadline(0) + maxProvingPeriod / 4;
         vm.roll(quarter);
         _settle();
-        assertEq(_payeeBalance(), maxProvingPeriod * RATE, "pays the proven period");
+        assertEq(_payeeBalance(), afterPayV2Fee(maxProvingPeriod * RATE), "pays the proven period");
         _assertHeld((quarter - _deadline(0)) * RATE);
 
         uint256 midPeriod = _deadline(0) + maxProvingPeriod / 2;
@@ -595,13 +624,18 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         uint256 payeeBefore = _payeeBalance();
         uint256 payerBefore = _payerBalance();
 
-        _expectSettled(dataSetId, railId, quarter, midPeriod, 0, 0, heldPayment);
+        // the payer's terminate skips the settle callback
+        vm.recordLogs();
         vm.prank(client);
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
+        _assertNoSettledEvent();
 
-        // the payer's termination then forfeits everything left on the rail to the payee
+        // the payer's termination forfeits everything to the payee: the accrual and then the rail's balance
+        uint256 newAccrual = (midPeriod - quarter) * RATE;
         assertEq(
-            _payeeBalance() - payeeBefore, heldPayment + _locked(), "the payee gets the held payment and the reserve"
+            _payeeBalance() - payeeBefore,
+            afterPayV2Fee(newAccrual) + afterPayV2Fee(heldPayment - newAccrual + _locked()),
+            "the payee gets the held payment and the reserve"
         );
         assertEq(_payerBalance(), payerBefore, "the payer gets nothing back");
         assertEq(_available(), 0);
@@ -626,7 +660,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
 
         // the operator's termination then returns everything left on the rail to the payer
-        assertEq(_payeeBalance() - payeeBefore, provenPayment, "the payee gets the proven period only");
+        assertEq(_payeeBalance() - payeeBefore, afterPayV2Fee(provenPayment), "the payee gets the proven period only");
         assertEq(
             _payerBalance() - payerBefore,
             heldPayment + _locked(),
@@ -646,7 +680,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
 
         assertEq(settledUpTo, activationEpoch + fundedEpochs, "settles only as far as the payer funded");
         assertLt(settledUpTo, vm.getBlockNumber());
-        assertEq(_payeeBalance(), fundedEpochs * RATE, "pays the funded proven epochs");
+        assertEq(_payeeBalance(), afterPayV2Fee(fundedEpochs * RATE), "pays the funded proven epochs");
         _assertHeld(0);
     }
 

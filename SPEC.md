@@ -165,6 +165,9 @@ The selected terms' `payVersion` decides where the rails open.
 With FilecoinPayV1 terms, including record zero, they open on FilecoinPayV1, where the client grants FWSS operator approval for that currency.
 A client opts a new dataset into FilecoinPayV2 by signing the ID of terms registered with `payVersion` 1.
 On FilecoinPayV2 the client authorizes FWSS with `CREATE_RAIL`, and in one `executeScript` call FWSS opens the rails, locks the terminate fee and the CDN lockups, and pays the creation fee to the payee.
+FWSS runs every FilecoinPayV2 script under the `MODIFY_RAILS` scope, which covers only the rails FWSS operates and none of its own balance.
+FilecoinPayV2 keeps a fee from every payout to a payee: 1/50 in FIL, WFIL and USDFC, 1/25 in other tokens.
+FWSS charges and locks the full amounts, so the payee receives each payout less that fee, while FWSS events report the full amount.
 Scheduling piece removals on FilecoinPayV2 pays its fee to the payee at once, with a lock and a disburse on the PDP rail.
 Adding pieces on FilecoinPayV2 sets the PDP rail's rate, moves the rate's lockup on the rail, and pays the add fee to the payee, in one script.
 After piece removals, `nextProvingPeriod` on FilecoinPayV2 sets the PDP rail's rate for the remaining leaf count and unlocks the lockup difference, in one script with no fee.
@@ -472,7 +475,7 @@ sequenceDiagram
     FWSS->>ServiceProviderRegistry: getProviderPayee(providerId)
     ServiceProviderRegistry-->>FWSS: payee address
     alt FilecoinPayV2 storage terms
-      FWSS->>FilecoinPayV2: executeScript(CREATE_RAIL, createRail + lock per rail, disburse creation fee)
+      FWSS->>FilecoinPayV2: executeScript(MODIFY_RAILS, createRail + lock per rail, disburse creation fee)
       FilecoinPayV2-->>FWSS: rails created
     else FilecoinPayV1 storage terms
       FWSS->>FilecoinPayV1: createRail(client, payee, ...)

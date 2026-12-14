@@ -19,6 +19,7 @@ import {
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
+import {afterPayV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 
 contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture {
@@ -133,7 +134,11 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         uint256 earned = (vm.getBlockNumber() - createdAt) * oldRate;
         assertEq(_rail().incomingRate, newRate);
         assertEq(_rail().available, TERMINATE_FEE + newRate * DEFAULT_LOCKUP_PERIOD, "lock follows the lower rate");
-        assertEq(_balance(serviceProvider), _feesPaid() + earned, "payee paid for the proven period");
+        assertEq(
+            _balance(serviceProvider),
+            afterPayV2Fee(_feesPaid()) + afterPayV2Fee(earned),
+            "payee paid for the proven period"
+        );
         assertEq(
             _balance(payer),
             FUNDED - TERMINATE_FEE - newRate * DEFAULT_LOCKUP_PERIOD - _feesPaid() - earned,
@@ -159,7 +164,7 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
         assertEq(_rail().incomingRate, newRate);
         assertEq(_rail().available, TERMINATE_FEE + newRate * DEFAULT_LOCKUP_PERIOD + held);
-        assertEq(_balance(serviceProvider), _feesPaid(), "faulted period pays nothing");
+        assertEq(_balance(serviceProvider), afterPayV2Fee(_feesPaid()), "faulted period pays nothing");
         assertEq(_balance(payer), FUNDED - TERMINATE_FEE - newRate * DEFAULT_LOCKUP_PERIOD - _feesPaid() - held);
     }
 
@@ -174,7 +179,7 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         // Epochs before activation are refunded
         assertEq(_rail().incomingRate, newRate);
         assertEq(_rail().available, TERMINATE_FEE + newRate * DEFAULT_LOCKUP_PERIOD);
-        assertEq(_balance(serviceProvider), _feesPaid());
+        assertEq(_balance(serviceProvider), afterPayV2Fee(_feesPaid()));
         assertEq(_balance(payer), FUNDED - TERMINATE_FEE - newRate * DEFAULT_LOCKUP_PERIOD - _feesPaid());
     }
 

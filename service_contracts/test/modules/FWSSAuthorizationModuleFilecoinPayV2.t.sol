@@ -5,7 +5,7 @@ import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
-import {CREATE_RAIL} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {CREATE_RAIL, MODIFY_RAILS, MODIFY_RAILS_U256} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {CHALLENGES_PER_PROOF} from "../../src/lib/FWSSConstants.sol";
@@ -24,6 +24,7 @@ import {
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
+import {afterPayV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 import {CreationSixDecimalToken} from "../StorageTermsCreation.t.sol";
 
@@ -121,10 +122,10 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         uint256 payerBefore = _balance(payer, address(mockUSDFC));
         uint256 payeeBefore = _balance(serviceProvider, address(mockUSDFC));
 
-        // The charge runs with no permissions: lock and disburse need no grant from the payer
+        // The charge asks for MODIFY_RAILS only: lock and disburse need no grant from the payer
         vm.expectCall(
             address(filecoinPayV2),
-            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(uint256(0)))
+            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(MODIFY_RAILS))
         );
         _scheduleRemovals(dataSetId, 1);
 
@@ -133,7 +134,11 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         assertEq(info.lifecycleReserveBalance, TERMINATE_FEE, "reserve unchanged");
         assertEq(_rail(pdpRailId).available, TERMINATE_FEE, "rail keeps only the termination fee");
         assertEq(payerBefore - _balance(payer, address(mockUSDFC)), SCHEDULE_PIECE_REMOVALS_FEE, "payer pays the fee");
-        assertEq(_balance(serviceProvider, address(mockUSDFC)) - payeeBefore, SCHEDULE_PIECE_REMOVALS_FEE, "payee paid");
+        assertEq(
+            _balance(serviceProvider, address(mockUSDFC)) - payeeBefore,
+            afterPayV2Fee(SCHEDULE_PIECE_REMOVALS_FEE),
+            "payee paid"
+        );
     }
 
     function testManyRemovalsNeverTouchTheReserve() public {
@@ -148,7 +153,10 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         assertEq(info.pendingOneTimePayments, 0);
         assertEq(info.lifecycleReserveBalance, TERMINATE_FEE);
         assertEq(_rail(pdpRailId).available, TERMINATE_FEE);
-        assertEq(_balance(serviceProvider, address(mockUSDFC)), CREATE_DATA_SET_FEE + 70 * SCHEDULE_PIECE_REMOVALS_FEE);
+        assertEq(
+            _balance(serviceProvider, address(mockUSDFC)),
+            afterPayV2Fee(CREATE_DATA_SET_FEE) + 70 * afterPayV2Fee(SCHEDULE_PIECE_REMOVALS_FEE)
+        );
     }
 
     function testRemovalKeepsHeldPayment() public {
@@ -192,7 +200,10 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         assertEq(_rail(info.pdpRailId).available, TERMINATE_FEE);
         assertEq(_rail(info.cacheMissRailId).available, cacheMissBefore, "cache-miss rail untouched");
         assertEq(_rail(info.cdnRailId).available, cdnBefore, "CDN rail untouched");
-        assertEq(_balance(serviceProvider, address(mockUSDFC)), CREATE_DATA_SET_FEE + SCHEDULE_PIECE_REMOVALS_FEE);
+        assertEq(
+            _balance(serviceProvider, address(mockUSDFC)),
+            afterPayV2Fee(CREATE_DATA_SET_FEE) + afterPayV2Fee(SCHEDULE_PIECE_REMOVALS_FEE)
+        );
     }
 
     function testRemovalFeeScalesToSixDecimalTerms() public {
@@ -213,7 +224,8 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         assertEq(info.lifecycleReserveBalance, 6_000);
         assertEq(_rail(info.pdpRailId).available, 6_000);
         assertEq(_balance(payer, address(token)), 10e6 - 6_000 - 25_000 - 7_000);
-        assertEq(_balance(serviceProvider, address(token)), 25_000 + 7_000);
+        // the six decimal token is not USDFC, so its payouts pay the 1/25 fee
+        assertEq(_balance(serviceProvider, address(token)), afterPayV2Fee(25_000, false) + afterPayV2Fee(7_000, false));
     }
 
     function testAddSetsRateLocksAMonthAndPaysFee() public {
@@ -223,10 +235,10 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         uint256 payerBefore = _balance(payer, address(mockUSDFC));
         uint256 rate = _rateForLeaves(2 * Cids.leafCount(0, PIECE_HEIGHT));
 
-        // The script runs with no permissions: setRate, lock and disburse need no grant from the payer
+        // The script asks for MODIFY_RAILS only: setRate, lock and disburse need no grant from the payer
         vm.expectCall(
             address(filecoinPayV2),
-            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(uint256(0)))
+            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(MODIFY_RAILS))
         );
         vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
         emit RailRateUpdated(dataSetId, pdpRailId, rate);
@@ -238,7 +250,11 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         assertEq(_rail(pdpRailId).incomingRate, rate);
         assertEq(_rail(pdpRailId).available, TERMINATE_FEE + rate * DEFAULT_LOCKUP_PERIOD, "a month of the rate");
         assertEq(payerBefore - _balance(payer, address(mockUSDFC)), rate * DEFAULT_LOCKUP_PERIOD + _addFee(2));
-        assertEq(_balance(serviceProvider, address(mockUSDFC)), CREATE_DATA_SET_FEE + _addFee(2), "payee paid");
+        assertEq(
+            _balance(serviceProvider, address(mockUSDFC)),
+            afterPayV2Fee(CREATE_DATA_SET_FEE) + afterPayV2Fee(_addFee(2)),
+            "payee paid"
+        );
     }
 
     function testLaterAddsMoveTheLockWithTheRate() public {
@@ -302,7 +318,7 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
             .setRail(payer, payee, FLAG_CALLBACK | uint64(dataSetId)).setRate(uint88(rate)).unlock(uint128(unlock))
             .disburse(uint128(_addFee(1))).build();
         vm.expectCall(
-            address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)", uint256(0), script)
+            address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)", MODIFY_RAILS_U256, script)
         );
         _addPieces(dataSetId, 1, PIECE_HEIGHT);
     }
@@ -349,7 +365,7 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         assertEq(_rail(pdpRailId).available, TERMINATE_FEE + _rateFor(dataSetId) * DEFAULT_LOCKUP_PERIOD + held);
         assertEq(
             _balance(serviceProvider, address(mockUSDFC)),
-            CREATE_DATA_SET_FEE + _addFee(1) + _addFee(2),
+            afterPayV2Fee(CREATE_DATA_SET_FEE) + afterPayV2Fee(_addFee(1)) + afterPayV2Fee(_addFee(2)),
             "the open period pays nothing yet"
         );
     }
@@ -384,7 +400,7 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         _addPieces(dataSetId, 2, PIECE_HEIGHT);
         assertEq(
             _balance(serviceProvider, address(mockUSDFC)) - payeeBefore,
-            maxProvingPeriod * firstRate + _addFee(2),
+            afterPayV2Fee(maxProvingPeriod * firstRate) + afterPayV2Fee(_addFee(2)),
             "the proof of period 0 releases its held payment"
         );
     }
@@ -480,7 +496,8 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         uint256 rate = _rail(info.pdpRailId).incomingRate;
         assertGt(rate, 0);
         assertEq(_rail(info.pdpRailId).available, 6_000 + rate * DEFAULT_LOCKUP_PERIOD);
-        assertEq(_balance(serviceProvider, address(token)), 25_000 + 11_000);
+        // the six decimal token is not USDFC, so its payouts pay the 1/25 fee
+        assertEq(_balance(serviceProvider, address(token)), afterPayV2Fee(25_000, false) + afterPayV2Fee(11_000, false));
         assertEq(_balance(payer, address(token)), 10e6 - 6_000 - 25_000 - 11_000 - rate * DEFAULT_LOCKUP_PERIOD);
     }
 }

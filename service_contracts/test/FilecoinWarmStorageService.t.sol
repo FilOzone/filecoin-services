@@ -19,6 +19,7 @@ import {FilecoinWarmStorageServiceStateLibrary} from "../src/lib/FilecoinWarmSto
 import {CDNServiceTerminated, CDNPaymentRailsToppedUp} from "../src/lib/LibRails.sol";
 import {FilecoinPayV1, IValidator} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {MockERC20, MockPDPVerifier} from "./mocks/SharedMocks.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Errors} from "../src/Errors.sol";
@@ -5221,7 +5222,7 @@ contract FilecoinWarmStorageServiceUpgradeTest is Test, FWSSDeployer {
 
         // Deploy FilecoinPayV1 contract (no longer upgradeable)
         payments = new FilecoinPayV1();
-        filecoinPayV2 = new FilecoinPayV2();
+        filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(mockUSDFC));
 
         warmStorageService = _deployFWSS(
             FWSSDeployment({
