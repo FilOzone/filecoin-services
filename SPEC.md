@@ -165,7 +165,7 @@ The selected terms' `payVersion` decides where the rails open.
 With FilecoinPayV1 terms, including record zero, they open on FilecoinPayV1, where the client grants FWSS operator approval for that currency.
 A client opts a new dataset into FilecoinPayV2 by signing the ID of terms registered with `payVersion` 1.
 On FilecoinPayV2 the client authorizes FWSS with `CREATE_RAIL`, and in one `executeScript` call FWSS opens the rails, locks the terminate fee and the CDN lockups, and pays the creation fee to the payee.
-FWSS runs every FilecoinPayV2 script under the `MODIFY_RAILS` scope, which covers only the rails FWSS operates and none of its own balance.
+FWSS runs every FilecoinPayV2 script under the `MODIFY_RAILS` scope, which lets it create, rate, lock, unlock, pay out of and terminate the rails it operates, drawing on the payer's balance, but not deposit, withdraw, transfer or authorize with FWSS's own balance.
 FilecoinPayV2 keeps a fee from every payout to a payee: 1/50 in FIL, WFIL and USDFC, 1/25 in other tokens.
 FWSS charges and locks the full amounts, so the payee receives each payout less that fee, while FWSS events report the full amount.
 Scheduling piece removals on FilecoinPayV2 pays its fee to the payee at once, with a lock and a disburse on the PDP rail.

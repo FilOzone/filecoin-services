@@ -93,8 +93,9 @@ library LibRailsV2 {
     }
 
     /// @notice Pays a one-time fee from the payer's FilecoinPayV2 balance to the payee through the data set's PDP rail
-    /// @dev Lock, disburse and setRail need no grant from the payer, so the script runs with no permissions. The lock
-    /// and the disburse cancel out, so the rail's available balance, and the payment it holds, stay as they were.
+    /// @dev Lock, disburse and setRail need no grant from the payer; the script runs under MODIFY_RAILS, which
+    /// FilecoinPayV2 requires of every rail op. The lock and the disburse cancel out, so the rail's available balance,
+    /// and the payment it holds, stay as they were.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
     /// @param token The rail's currency; address(0) is native FIL
@@ -118,9 +119,9 @@ library LibRailsV2 {
     }
 
     /// @notice Sets a data set's PDP rail rate, moves the rate lockup with it, and pays a one-time fee to the payee
-    /// @dev Lock, unlock, disburse, setRate and setRail need no grant from the payer, so the script runs with no
-    /// permissions. setRate settles the rail first, so the new lockup is stored only after the script: the
-    /// settleRail callback must still see the lockup the rail holds.
+    /// @dev Lock, unlock, disburse, setRate and setRail need no grant from the payer; the script runs under
+    /// MODIFY_RAILS, which FilecoinPayV2 requires of every rail op. setRate settles the rail first, so the new lockup
+    /// is stored only after the script: the settleRail callback must still see the lockup the rail holds.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
     /// @param info The data set's record, whose pdpRateLockup tracks the lock

@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   FilecoinPayV2 keeps 1/50 of every payout in FIL, WFIL and USDFC and 1/25 in other tokens, so the payee receives each payout less that fee, while FWSS events report the full amount.
   When the payer terminates a PDP rail on FilecoinPayV2 directly, FilecoinPayV2 skips the `settleRail` callback and pays the payee the whole rail balance, proven or not, and FWSS emits no `PDPPaymentSettled` for it.
   FilecoinPayV2's constructor now takes the WFIL and USDFC token addresses.
+  FilecoinPayV2 renumbered its permission bits and script opcodes, so off-chain code that grants `CREATE_RAIL` or builds scripts must take them from this release.
 
 ## [1.6.0] - FWSS Storage Terms and Piece Metadata Cleanup
 

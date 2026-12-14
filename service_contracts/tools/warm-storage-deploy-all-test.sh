@@ -45,6 +45,7 @@ jq --arg chain "$CHAIN" 'del(.[$chain])' deployments.json > "$SCRATCH/deployment
 
 deploy_all() {
     ETH_KEYSTORE="$SCRATCH/keystore/deployer" PASSWORD='' AUTO_VERIFY=false USDFC_TOKEN_ADDRESS="$USDFC" \
+        WFIL_ADDRESS=0x0000000000000000000000000000000000000000 \
         DEPLOYMENTS_JSON_PATH="$1" DRY_RUN="$2" bash tools/warm-storage-deploy-all.sh
 }
 
