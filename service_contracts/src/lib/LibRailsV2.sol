@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
-import {CREATE_RAIL, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../Errors.sol";
@@ -75,7 +75,7 @@ library LibRailsV2 {
             script = script.createRail(payer, payee, nonce).lock(uint128(cacheMissLockup))
                 .createRail(payer, filBeamBeneficiaryAddress, nonce).lock(uint128(cdnLockup));
         }
-        payments.executeScript(CREATE_RAIL, script.build());
+        payments.executeScript(MODIFY_RAILS, script.build());
 
         pdpRailId = railId(payer, payee, token, pdpNonce);
         if (hasCDN) {
@@ -93,8 +93,9 @@ library LibRailsV2 {
     }
 
     /// @notice Pays a one-time fee from the payer's FilecoinPayV2 balance to the payee through the data set's PDP rail
-    /// @dev Lock, disburse and setRail need no grant from the payer, so the script runs with no permissions. The lock
-    /// and the disburse cancel out, so the rail's available balance, and the payment it holds, stay as they were.
+    /// @dev Lock, disburse and setRail need no grant from the payer; the script runs under MODIFY_RAILS, which
+    /// FilecoinPayV2 requires of every rail op. The lock and the disburse cancel out, so the rail's available balance,
+    /// and the payment it holds, stay as they were.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
     /// @param token The rail's currency; address(0) is native FIL
@@ -112,15 +113,15 @@ library LibRailsV2 {
         uint64 nonce = pdpRailNonce(dataSetId);
         // ScriptBuilder grows at the free-memory pointer, so nothing may allocate between newScript() and build().
         payments.executeScript(
-            NONE,
+            MODIFY_RAILS,
             newScript().setToken(token).setRail(payer, payee, nonce).lock(uint128(fee)).disburse(uint128(fee)).build()
         );
     }
 
     /// @notice Sets a data set's PDP rail rate, moves the rate lockup with it, and pays a one-time fee to the payee
-    /// @dev Lock, unlock, disburse, setRate and setRail need no grant from the payer, so the script runs with no
-    /// permissions. setRate settles the rail first, so the new lockup is stored only after the script: the
-    /// settleRail callback must still see the lockup the rail holds.
+    /// @dev Lock, unlock, disburse, setRate and setRail need no grant from the payer; the script runs under
+    /// MODIFY_RAILS, which FilecoinPayV2 requires of every rail op. setRate settles the rail first, so the new lockup
+    /// is stored only after the script: the settleRail callback must still see the lockup the rail holds.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
     /// @param info The data set's record, whose pdpRateLockup tracks the lock
@@ -149,7 +150,7 @@ library LibRailsV2 {
             script = script.unlock(uint128(oldLockup - newLockup - fee));
         }
         if (fee != 0) script = script.disburse(uint128(fee));
-        payments.executeScript(NONE, script.build());
+        payments.executeScript(MODIFY_RAILS, script.build());
         info.pdpRateLockup = newLockup;
 
         emit RailRateUpdated(dataSetId, info.pdpRailId, newRate);
@@ -195,7 +196,7 @@ library LibRailsV2 {
             uint128 cacheMissAmountToDisburse = uint128(cacheMissAmount);
             script = script.setRail(payer, payee, nonce).disburse(cacheMissAmountToDisburse);
         }
-        payments.executeScript(NONE, script.build());
+        payments.executeScript(MODIFY_RAILS, script.build());
     }
 
     /// @notice Locks more of the payer's FilecoinPayV2 balance on the data set's CDN rails in one script, raising the
@@ -235,7 +236,7 @@ library LibRailsV2 {
         if (cacheMissLock > 0) {
             script = script.setRail(payer, payee, nonce).lock(cacheMissLock);
         }
-        payments.executeScript(NONE, script.build());
+        payments.executeScript(MODIFY_RAILS, script.build());
 
         emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLock, cacheMissLock);
     }

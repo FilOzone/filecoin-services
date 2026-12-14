@@ -19,6 +19,7 @@ import {
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
+import {afterPayV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 
 contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture {
@@ -117,6 +118,11 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         return CREATE_DATA_SET_FEE + ADD_PIECES_BASE_FEE + 4 * ADD_PIECES_PER_PIECE_FEE + SCHEDULE_PIECE_REMOVALS_FEE;
     }
 
+    function _feesReceived() private pure returns (uint256) {
+        return afterPayV2Fee(CREATE_DATA_SET_FEE) + afterPayV2Fee(ADD_PIECES_BASE_FEE + 4 * ADD_PIECES_PER_PIECE_FEE)
+            + afterPayV2Fee(SCHEDULE_PIECE_REMOVALS_FEE);
+    }
+
     function testRemovalLowersRateAndUnlocksAfterProvenPeriod() public {
         uint256 createdAt = vm.getBlockNumber();
         uint256 oldRate = _rateForLeaves(4 * leavesPerPiece);
@@ -133,7 +139,7 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         uint256 earned = (vm.getBlockNumber() - createdAt) * oldRate;
         assertEq(_rail().incomingRate, newRate);
         assertEq(_rail().available, TERMINATE_FEE + newRate * DEFAULT_LOCKUP_PERIOD, "lock follows the lower rate");
-        assertEq(_balance(serviceProvider), _feesPaid() + earned, "payee paid for the proven period");
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(earned), "payee paid for the proven period");
         assertEq(
             _balance(payer),
             FUNDED - TERMINATE_FEE - newRate * DEFAULT_LOCKUP_PERIOD - _feesPaid() - earned,
@@ -159,7 +165,7 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
         assertEq(_rail().incomingRate, newRate);
         assertEq(_rail().available, TERMINATE_FEE + newRate * DEFAULT_LOCKUP_PERIOD + held);
-        assertEq(_balance(serviceProvider), _feesPaid(), "faulted period pays nothing");
+        assertEq(_balance(serviceProvider), _feesReceived(), "faulted period pays nothing");
         assertEq(_balance(payer), FUNDED - TERMINATE_FEE - newRate * DEFAULT_LOCKUP_PERIOD - _feesPaid() - held);
     }
 
@@ -174,7 +180,7 @@ contract FWSSProvingModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         // Epochs before activation are refunded
         assertEq(_rail().incomingRate, newRate);
         assertEq(_rail().available, TERMINATE_FEE + newRate * DEFAULT_LOCKUP_PERIOD);
-        assertEq(_balance(serviceProvider), _feesPaid());
+        assertEq(_balance(serviceProvider), _feesReceived());
         assertEq(_balance(payer), FUNDED - TERMINATE_FEE - newRate * DEFAULT_LOCKUP_PERIOD - _feesPaid());
     }
 

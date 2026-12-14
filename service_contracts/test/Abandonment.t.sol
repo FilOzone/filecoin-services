@@ -20,6 +20,7 @@ import {
 } from "../src/lib/FilecoinWarmStorageServiceLayout.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {Errors as PaymentsErrors} from "@fws-payments/Errors.sol";
 import {DEFAULT_LOCKUP_PERIOD, EPOCHS_PER_DAY, LIFECYCLE_RESERVE_TARGET} from "../src/lib/PriceListUSDFC.sol";
 import {Errors} from "../src/Errors.sol";
@@ -64,7 +65,7 @@ contract AbandonmentTest is MockFVMTest, FWSSDeployer {
 
         usdfc = new MockERC20();
         payments = new FilecoinPayV1();
-        filecoinPayV2 = new FilecoinPayV2();
+        filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(usdfc));
         sessionKeyRegistry = new SessionKeyRegistry();
 
         // Deploy real PDPVerifier as a proxy

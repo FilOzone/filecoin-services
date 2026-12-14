@@ -11,6 +11,7 @@ import {ProxyStorage} from "@erc8167/lib/ProxyStorage.sol";
 import {SessionKeyRegistry} from "@session-key-registry/SessionKeyRegistry.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IFilecoinWarmStorageService} from "../../src/interfaces/IFilecoinWarmStorageService.sol";
 import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
@@ -230,7 +231,7 @@ abstract contract FilecoinWarmStorageServiceFixture is MockFVMTest, FWSSDeployer
 
         // Deploy FilecoinPayV1 contract (no longer upgradeable)
         payments = new FilecoinPayV1();
-        filecoinPayV2 = new FilecoinPayV2();
+        filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(mockUSDFC));
 
         // Transfer tokens to client for payment
         mockUSDFC.safeTransfer(client, 10000 * 10 ** mockUSDFC.decimals());

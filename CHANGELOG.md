@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   Their PDP rail keeps only the scaled terminate fee locked, which `lifecycleReserveBalance` reports, and `pendingOneTimePayments` stays zero.
   Scheduling piece removals pays its fee with a lock and a disburse on the PDP rail, so payment the rail already holds stays.
   A payer balance short of a fee reverts with FilecoinPayV2 `InsufficientBalance`.
-- Adding pieces to a FilecoinPayV2 data set sets its PDP rail rate in one script with no permissions, as FilecoinPayV1 rails do.
+- Adding pieces to a FilecoinPayV2 data set sets its PDP rail rate in one script that needs no grant from the payer, as FilecoinPayV1 rails do.
   The script locks a month of the rate (`rate × DEFAULT_LOCKUP_PERIOD`) on the PDP rail, moves that lock when the rate changes, and pays the add fee to the payee.
   A rate that drops after processed deletions unlocks the difference.
   A payer short of the lock or the fee reverts with FilecoinPayV2 `InsufficientBalance`, and a payer whose balance has run out reverts with `Behind`.
@@ -34,6 +34,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - After piece removals, `nextProvingPeriod` on a FilecoinPayV2 data set sets its PDP rail rate on FilecoinPayV2 for the remaining leaf count and unlocks the lock difference, instead of calling FilecoinPayV1 and reverting.
   The rate change settles the rail first, so the `settleRail` callback arbitrates the epochs since the last settlement at the old rate.
   When the rail already has that rate, set by a later `piecesAdded` or kept by rounding, `nextProvingPeriod` leaves the rail alone, so a payer who is behind does not block proving.
+- FWSS builds against FilecoinPayV2 `3f9983d`.
+  FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope, which FilecoinPayV2 now requires for every rail operation; the payer still authorizes FWSS with `CREATE_RAIL`.
+  FilecoinPayV2 keeps 1/50 of every payout in FIL, WFIL and USDFC and 1/25 in other tokens, so the payee receives each payout less that fee, while FWSS events report the full amount.
+  When the payer terminates a PDP rail on FilecoinPayV2 directly, FilecoinPayV2 skips the `settleRail` callback and pays the payee the whole rail balance, proven or not, and FWSS emits no `PDPPaymentSettled` for it.
+  FilecoinPayV2's constructor now takes the WFIL and USDFC token addresses.
+  FilecoinPayV2 renumbered its permission bits and script opcodes, so off-chain code that grants `CREATE_RAIL` or builds scripts must take them from this release.
 
 ## [1.6.0] - FWSS Storage Terms and Piece Metadata Cleanup
 

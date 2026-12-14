@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {MockFVMTest} from "@fvm-solidity/mocks/MockFVMTest.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {MyERC1967Proxy} from "@pdp/ERC1967Proxy.sol";
@@ -69,7 +70,7 @@ contract ProviderValidationTest is MockFVMTest, FWSSDeployer {
 
         // Deploy FilecoinPayV1 (no longer upgradeable)
         payments = new FilecoinPayV1();
-        filecoinPayV2 = new FilecoinPayV2();
+        filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(usdfc));
 
         // Deploy IFilecoinWarmStorageService
         warmStorage = _deployFWSS(
