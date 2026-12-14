@@ -45,6 +45,7 @@ jq --arg chain "$CHAIN" 'del(.[$chain])' deployments.json > "$SCRATCH/deployment
 
 deploy_all() {
     ETH_KEYSTORE="$SCRATCH/keystore/deployer" PASSWORD='' AUTO_VERIFY=false USDFC_TOKEN_ADDRESS="$USDFC" \
+        WFIL_ADDRESS=0x0000000000000000000000000000000000000000 \
         DEPLOYMENTS_JSON_PATH="$1" DRY_RUN="$2" bash tools/warm-storage-deploy-all.sh
 }
 
@@ -92,6 +93,10 @@ check "viewContractAddress()(address)" "$FWSS"
 check "filBeamControllerAddress()(address)" 0x5f7E5E2A756430EdeE781FF6e6F7954254Ef629A
 [ "$(cast call "$FWSS" "getPDPConfig()(uint64,uint256,uint256,uint256)" | head -2 | tr '\n' ' ')" = "120 10 " ] ||
     fail "FWSS does not use the devnet proving period"
+# FilecoinPayV2 keeps its fee tokens in private immutables, so the recorded constructor arguments are what can be checked
+[ "$(jq -c --arg chain "$CHAIN" '.[$chain].contracts.FILECOIN_PAY_V2.constructor_args' "$SCRATCH/deployments.json" | lower)" = \
+    "$(printf '["0x0000000000000000000000000000000000000000","%s"]' "$USDFC" | lower)" ] ||
+    fail "FilecoinPayV2 was not deployed with devnet's WFIL and the mock USDFC"
 
 echo "== Rerun reuses every address"
 nonce=$(cast nonce "$DEPLOYER")

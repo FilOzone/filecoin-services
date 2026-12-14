@@ -7,7 +7,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
-import {CREATE_RAIL, DEPOSIT, NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {CREATE_RAIL, DEPOSIT, MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {Errors} from "../../src/Errors.sol";
 import {ServiceProviderRegistryStorage} from "../../src/ServiceProviderRegistryStorage.sol";
@@ -29,6 +29,7 @@ import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTe
 import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
 import {FWSSFilBeamModule} from "../../src/modules/FWSSFilBeamModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
+import {afterPayV2Fee, payV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 import {PDPOffering} from "../PDPOffering.sol";
 import {CreationSixDecimalToken} from "../StorageTermsCreation.t.sol";
@@ -150,10 +151,10 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         uint256 pdpRailId = _railId(serviceProvider, address(mockUSDFC), FLAG_CALLBACK | uint64(dataSetId));
         (string[] memory keys, string[] memory values) = _metadata(false);
 
-        // FWSS asks for CREATE_RAIL only, never a wider scope
+        // FWSS asks for MODIFY_RAILS only, never a wider scope
         vm.expectCall(
             address(filecoinPayV2),
-            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(CREATE_RAIL))
+            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(MODIFY_RAILS))
         );
         vm.expectEmit(address(pdpServiceWithPayments));
         emit FWSSDataSetModule.DataSetCreated(
@@ -188,7 +189,14 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(rail.available, TERMINATE_FEE, "termination fee locked");
         assertEq(rail.incomingRate, 0);
         assertEq(_usdfcBalance(), 10e18 - MIN_FUNDS);
-        assertEq(_payeeBalance(serviceProvider, address(mockUSDFC)), CREATE_DATA_SET_FEE, "creation fee paid");
+        assertEq(
+            _payeeBalance(serviceProvider, address(mockUSDFC)), afterPayV2Fee(CREATE_DATA_SET_FEE), "creation fee paid"
+        );
+        // the auction is the first contract FilecoinPayV2 creates
+        address auction = vm.computeCreateAddress(address(filecoinPayV2), 1);
+        assertEq(
+            _payeeBalance(auction, address(mockUSDFC)), payV2Fee(CREATE_DATA_SET_FEE), "creation fee cut at the auction"
+        );
     }
 
     function testCreatesThreeRailsOnFilecoinPayV2WithCDN() public {
@@ -358,7 +366,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, pdpRailId);
         assertEq(_rail(pdpRailId).available, TERMINATE_FEE);
         assertEq(filecoinPayV2.balanceOf(payer, 0), 1 ether - MIN_FUNDS);
-        assertEq(_payeeBalance(serviceProvider, address(0)), CREATE_DATA_SET_FEE);
+        assertEq(_payeeBalance(serviceProvider, address(0)), afterPayV2Fee(CREATE_DATA_SET_FEE));
         assertEq(_usdfcBalance(), 0);
     }
 
@@ -381,7 +389,8 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(info.lifecycleReserveBalance, 6_000);
         assertEq(_rail(pdpRailId).available, 6_000);
         assertEq(filecoinPayV2.balanceOf(payer, uint256(uint160(address(token)))), 620_000 - 31_000);
-        assertEq(_payeeBalance(serviceProvider, address(token)), 25_000);
+        // the six decimal token is not USDFC, so its payouts pay the 1/25 fee
+        assertEq(_payeeBalance(serviceProvider, address(token)), afterPayV2Fee(25_000, false));
     }
 
     function testRevertsWhenDataSetIdReachesCallbackFlag() public {
@@ -448,14 +457,14 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
         vm.expectCall(
             address(filecoinPayV2),
-            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(NONE))
+            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(MODIFY_RAILS))
         );
         _settleFilBeam(dataSetId, cdnAmount, cacheMissAmount);
 
         assertEq(_rail(info.cdnRailId).available, DEFAULT_CDN_LOCKUP_AMOUNT - cdnAmount);
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT - cacheMissAmount);
-        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore + cdnAmount);
-        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore + cacheMissAmount);
+        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore + afterPayV2Fee(cdnAmount));
+        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore + afterPayV2Fee(cacheMissAmount));
         assertEq(_usdfcBalance(), payerBalanceBefore, "paid from the rails' locks, not the payer's balance");
     }
 
@@ -507,7 +516,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         // one script locks both rails
         vm.expectCall(
             address(filecoinPayV2),
-            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(NONE)),
+            abi.encodePacked(bytes4(keccak256("executeScript(uint256,bytes)")), abi.encode(MODIFY_RAILS)),
             1
         );
         vm.expectEmit(address(pdpServiceWithPayments));
@@ -806,8 +815,8 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         vm.prank(filBeamController);
         pdpServiceWithPayments.terminateCDNService(dataSetId);
 
-        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore + cdnAmount);
-        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore + cacheMissAmount);
+        assertEq(_usdfcBalanceOf(filBeamBeneficiary), beneficiaryBalanceBefore + afterPayV2Fee(cdnAmount));
+        assertEq(_usdfcBalanceOf(serviceProvider), payeeBalanceBefore + afterPayV2Fee(cacheMissAmount));
         assertEq(
             _usdfcBalance(),
             payerBalanceBefore + DEFAULT_CDN_LOCKUP_AMOUNT - cdnAmount + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT

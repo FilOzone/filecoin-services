@@ -67,6 +67,8 @@ case "$CHAIN" in
   "31415926")
     NETWORK_NAME="devnet"
     # USDFC_TOKEN_ADDRESS must be provided via environment variable for devnet
+    # Devnet has no WFIL unless one is given; FilecoinPayV2 then charges its lower fee only on native FIL and USDFC
+    WFIL_ADDRESS="${WFIL_ADDRESS:-0x0000000000000000000000000000000000000000}"
     # Default challenge and proving configuration for devnet (fastest for testing)
     DEFAULT_CHALLENGE_FINALITY="5"           # Minimal value for fast local testing
     DEFAULT_MAX_PROVING_PERIOD="120"         # 120 epochs on devnet
@@ -76,6 +78,7 @@ case "$CHAIN" in
     NETWORK_NAME="calibnet"
     # Network-specific addresses for calibnet
     USDFC_TOKEN_ADDRESS="${USDFC_TOKEN_ADDRESS:-0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0}"
+    WFIL_ADDRESS="${WFIL_ADDRESS:-0xaC26a4Ab9cF2A8c5DBaB6fb4351ec0F4b07356c4}"
     # Default challenge and proving configuration for calibnet (testing values)
     DEFAULT_CHALLENGE_FINALITY="10"          # Low value for fast testing (should be 150 in production)
     DEFAULT_MAX_PROVING_PERIOD="240"         # 240 epochs on calibnet
@@ -85,6 +88,7 @@ case "$CHAIN" in
     NETWORK_NAME="mainnet"
     # Network-specific addresses for mainnet
     USDFC_TOKEN_ADDRESS="${USDFC_TOKEN_ADDRESS:-0x80B98d3aa09ffff255c3ba4A241111Ff1262F045}"
+    WFIL_ADDRESS="${WFIL_ADDRESS:-0x60E1773636CF5E4A227d9AC24F20fEca034ee25A}"
     # Default challenge and proving configuration for mainnet (production values)
     DEFAULT_CHALLENGE_FINALITY="150"         # Production security value
     DEFAULT_MAX_PROVING_PERIOD="2880"        # 2880 epochs on mainnet
@@ -378,11 +382,13 @@ deploy_contract_if_needed \
     "lib/fws-payments/src/FilecoinPayV1.sol:FilecoinPayV1" \
     "FilecoinPayV1"
 
-# Step 1b: Deploy or use existing FilecoinPayV2 contract
+# Step 1b: Deploy or use existing FilecoinPayV2 contract, which charges a lower fee on WFIL and USDFC
 deploy_contract_if_needed \
     "FILECOIN_PAY_V2_ADDRESS" \
     "lib/filecoin-pay-v2/src/FilecoinPayV2.sol:FilecoinPayV2" \
-    "FilecoinPayV2"
+    "FilecoinPayV2" \
+    "$WFIL_ADDRESS" \
+    "$USDFC_TOKEN_ADDRESS"
 
 # Step 2: Deploy or use existing PDPVerifier implementation, at initializer version 1 for its fresh proxy
 deploy_contract_if_needed \
@@ -455,6 +461,7 @@ echo "Challenge finality: $CHALLENGE_FINALITY epochs"
 echo "Max proving period: $MAX_PROVING_PERIOD epochs"
 echo "Challenge window size: $CHALLENGE_WINDOW_SIZE epochs"
 echo "USDFC token address: $USDFC_TOKEN_ADDRESS"
+echo "WFIL token address: $WFIL_ADDRESS"
 echo "FilBeam controller address: $FILBEAM_CONTROLLER_ADDRESS"
 echo "FilBeam beneficiary address: $FILBEAM_BENEFICIARY_ADDRESS"
 
