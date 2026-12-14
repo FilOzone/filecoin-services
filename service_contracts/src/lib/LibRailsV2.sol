@@ -26,6 +26,20 @@ import {FWSSStorage} from "../storage/FWSSStorage.sol";
 /// @param cacheMissAmountAdded Amount locked on the cache-miss rail
 event CDNPaymentRailsToppedUpV2(uint256 indexed dataSetId, uint256 cdnAmountAdded, uint256 cacheMissAmountAdded);
 
+/// @notice How a FilecoinPayV2 PDP rail settlement over (fromEpoch, toEpoch] was arbitrated
+/// @param held The rail's whole held payment after this settlement
+event PDPPaymentSettled(
+    uint256 indexed dataSetId,
+    uint256 indexed railId,
+    uint256 fromEpoch,
+    uint256 toEpoch,
+    uint256 payout,
+    uint256 refund,
+    uint256 held
+);
+
+event PDPPaymentTerminated(uint256 indexed dataSetId, uint256 endEpoch, uint256 pdpRailId);
+
 /// @title LibRailsV2
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
 library LibRailsV2 {
@@ -163,9 +177,8 @@ library LibRailsV2 {
     /// @notice Ends a data set's PDP rail at once: pays the proven epochs the payer funded and a charge from the locks
     /// to the payee, returns the rest of the rail's balance to the payer, and terminates the rail
     /// @dev The caller sets pdpEndEpoch first, so every settleRail callback during the close refunds what it would
-    /// hold, and keeps the lifecycle reserve and the rate lockup recorded until the close returns, so the callbacks do
-    /// not count them as held payment. Emptying the rail before terminateRail stops it from paying unsettled epochs out
-    /// of the lock without proofs.
+    /// hold. Emptying the rail before terminateRail stops it from paying unsettled epochs out of the lock without
+    /// proofs.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the PDP rail pays for
     /// @param info The data set's record
@@ -174,9 +187,6 @@ library LibRailsV2 {
     /// @param provingPeriod The proving period length in epochs
     /// @param fee The charge paid from the locks, at most the lifecycle reserve plus the rate lockup: the termination
     /// fee, or the notice when the payer leaves alone
-    /// @return settledUpTo The rail's settled epoch before terminateRail
-    /// @return heldPayout Earlier held payment paid to the payee because its period is proven
-    /// @return heldRefund Earlier held payment returned to the payer because its period is not proven
     function closePdpRail(
         FilecoinPayV2 payments,
         uint256 dataSetId,
@@ -185,7 +195,7 @@ library LibRailsV2 {
         uint256 activationEpoch,
         uint256 provingPeriod,
         uint256 fee
-    ) internal returns (uint256 settledUpTo, uint256 heldPayout, uint256 heldRefund) {
+    ) internal {
         address token = LibStorageTerms.getRecord(info.storageTermsId).token;
         address payer = info.payer;
         address payee = info.payee;
@@ -196,18 +206,21 @@ library LibRailsV2 {
         StreamState memory rail =
             RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(railId(payer, payee, token, nonce)));
         uint256 available = rail.available;
-        settledUpTo = rail.settledUpTo;
+        uint256 settledUpTo = rail.settledUpTo;
 
         // A settle that advances no epoch skips the callback, so payment held by an earlier one is still on the rail.
         // It belongs to the period that holds settledUpTo; the rail ends now, so only a proof already in pays it.
         uint256 locked = info.lifecycleReserveBalance + info.pdpRateLockup;
         uint256 held = available > locked ? available - locked : 0;
+        uint256 heldPayout;
         if (held != 0) {
+            uint256 heldRefund;
             if (LibProving.isEpochProven(provenPeriods, activationEpoch, settledUpTo, provingPeriod)) {
                 heldPayout = held;
             } else {
                 heldRefund = held;
             }
+            emit PDPPaymentSettled(dataSetId, info.pdpRailId, settledUpTo, settledUpTo, heldPayout, heldRefund, 0);
         }
 
         uint256 disburseAmount = fee + heldPayout;
@@ -221,6 +234,11 @@ library LibRailsV2 {
         }
 
         payments.terminateRail(address(this), payer, payee, nonce, tokenId);
+
+        info.lifecycleReserveBalance = 0;
+        info.pdpRateLockup = 0;
+
+        emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
     }
 
     /// @notice Records a FilecoinPayV2 data set as ended at this block when its PDP rail is gone, as after the payer
@@ -240,17 +258,6 @@ library LibRailsV2 {
 
         endPdpPayment(info);
         return true;
-    }
-
-    /// @notice Reports whether the data set has no live CDN rail left on FilecoinPayV2
-    /// @param payments The FilecoinPayV2 contract instance
-    /// @param info The data set's record
-    /// @return True when the data set never had CDN rails or both are gone
-    function cdnRailsEnded(FilecoinPayV2 payments, FWSSStorage.DataSetInfo storage info) internal view returns (bool) {
-        if (info.cdnRailId == 0) return true;
-        IExtsload extsload = IExtsload(address(payments));
-        return !RailIdLibrary.getRail(extsload, RailId.wrap(info.cdnRailId)).exists()
-            && !RailIdLibrary.getRail(extsload, RailId.wrap(info.cacheMissRailId)).exists();
     }
 
     /// @notice Records a data set's FilecoinPayV2 PDP payment as ended at this block, its rail gone with its balance

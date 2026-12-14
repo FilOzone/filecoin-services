@@ -31,7 +31,7 @@ import {
     TOKEN_DECIMALS
 } from "../lib/PriceListUSDFC.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
-import {LibRails} from "../lib/LibRails.sol";
+import {DataSetAbandoned, LibRails} from "../lib/LibRails.sol";
 import {LibRailsV2} from "../lib/LibRailsV2.sol";
 import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
 import {FWSSPDPVerifier} from "../lib/FWSSPDPVerifier.sol";
@@ -318,30 +318,34 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Cache before either branch clears it — needed to bound the provenPeriods loop below.
         uint256 activation = provingActivationEpoch[dataSetId];
 
+        bool isV1 = _isV1Rail(info.pdpRailId);
+
         // The payer may have ended a FilecoinPayV2 rail directly; the data set then ends at this block.
-        if (!_isV1Rail(info.pdpRailId) && filecoinPayV2.reconcileClosedPdpRail(info)) {
+        if (!isV1 && filecoinPayV2.reconcileClosedPdpRail(info)) {
             emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
         }
 
         if (info.pdpEndEpoch == 0) {
             // Abandonment path: rail was never terminated via terminateService.
             // SP forfeits pending op-fees; lifecycle reserve returns to the payer.
-            require(_isV1Rail(info.pdpRailId), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
             _verifyInactivity(dataSetId);
-            // abandonRails also terminates CDN rails and clears the proving activation epoch
-            paymentContract.abandonRails(
-                provingActivationEpoch, dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId
-            );
+            if (isV1) {
+                // abandonRails also terminates CDN rails and clears the proving activation epoch
+                paymentContract.abandonRails(
+                    provingActivationEpoch, dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId
+                );
+            } else {
+                info.pdpEndEpoch = block.number;
+                filecoinPayV2.closePdpRail(dataSetId, info, provenPeriods[dataSetId], activation, maxProvingPeriod, 0);
+                delete provingActivationEpoch[dataSetId];
+                emit DataSetAbandoned(dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
+            }
         } else {
             // Normal path: terminateService was already called.
             // Verify the payment window has elapsed and the rail is fully settled.
             require(block.number >= info.pdpEndEpoch, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
-            // A FilecoinPayV2 PDP rail is gone once ended, so only FilecoinPayV1 rails need the checks. Live FilecoinPayV2
-            // CDN rails must end first, through terminateCDNService or the payer: deleting the record would strand their
-            // lockup.
-            if (!_isV1Rail(info.pdpRailId)) {
-                require(filecoinPayV2.cdnRailsEnded(info), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
-            } else {
+            // A FilecoinPayV2 PDP rail is gone once ended, so only FilecoinPayV1 rails need the checks.
+            if (isV1) {
                 try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
                     require(
                         rail.settledUpTo >= rail.endEpoch,
@@ -356,6 +360,17 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
                 }
             }
             delete provingActivationEpoch[dataSetId];
+        }
+
+        // Both FilecoinPayV2 paths leave the CDN rails to end here; the FilecoinPayV1 paths ended theirs above.
+        if (!isV1 && info.cdnRailId != 0) {
+            filecoinPayV2.terminateCDNRails(
+                dataSetId,
+                LibStorageTerms.getRecord(info.storageTermsId).token,
+                info.payer,
+                info.payee,
+                filBeamBeneficiaryAddress
+            );
         }
 
         // NOTE keep clientNonces[payer][clientDataSetId] to prevent replay

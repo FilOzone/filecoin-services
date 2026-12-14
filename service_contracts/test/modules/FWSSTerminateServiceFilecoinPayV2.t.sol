@@ -3,25 +3,29 @@ pragma solidity ^0.8.37;
 
 import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
+import {IPDPVerifier} from "@pdp/interfaces/IPDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {RailId, RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {Errors} from "../../src/Errors.sol";
-import {CHALLENGES_PER_PROOF} from "../../src/lib/FWSSConstants.sol";
+import {CHALLENGES_PER_PROOF, PDP_INACTIVITY_WINDOW} from "../../src/lib/FWSSConstants.sol";
 import {
     ADD_PIECES_BASE_FEE,
     ADD_PIECES_PER_PIECE_FEE,
     CREATE_DATA_SET_FEE,
+    DEFAULT_CACHE_MISS_LOCKUP_AMOUNT,
+    DEFAULT_CDN_LOCKUP_AMOUNT,
     DEFAULT_LOCKUP_PERIOD,
     STORAGE_PRICE_PER_TIB_PER_MONTH,
     TERMINATE_FEE
 } from "../../src/lib/PriceListUSDFC.sol";
 import {DATA_SET_INFO_SLOT} from "../../src/lib/FilecoinWarmStorageServiceLayout.sol";
-import {LibRailsV2} from "../../src/lib/LibRailsV2.sol";
+import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
+import {CDNServiceTerminated, DataSetAbandoned} from "../../src/lib/LibRails.sol";
+import {LibRailsV2, PDPPaymentSettled} from "../../src/lib/LibRailsV2.sol";
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
 import {FWSSAuthorizationModule} from "../../src/modules/FWSSAuthorizationModule.sol";
 import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
-import {FWSSFilBeamModule} from "../../src/modules/FWSSFilBeamModule.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
 import {afterPayV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
@@ -185,6 +189,14 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         return uint256(vm.load(address(pdpServiceWithPayments), slot));
     }
 
+    function _mockLastProvenEpoch(uint256 epoch) private {
+        vm.mockCall(
+            address(mockPDPVerifier),
+            abi.encodeCall(IPDPVerifier.getDataSetLastProvenEpoch, (dataSetId)),
+            abi.encode(epoch)
+        );
+    }
+
     function _balance(address account) private view returns (uint256) {
         return filecoinPayV2.balanceOf(account, uint256(uint160(address(mockUSDFC))));
     }
@@ -287,37 +299,145 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     }
 
     function testDeleteAfterConsentClearsTheDataSet() public {
+        _startProving();
+        vm.roll(vm.getBlockNumber() + 1);
         _terminateByConsent(dataSetId);
 
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
 
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, 0);
         assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0);
+        assertEq(pdpServiceWithPayments.provingActivationEpoch(dataSetId), 0, "proving activation epoch cleared");
     }
 
-    function testConsentLeavesCDNRailsAndDeleteWaitsForTheirTermination() public {
+    function testConsentLeavesCDNRailsAndDeleteEndsThem() public {
         uint256 cdnDataSetId = _create(true);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(cdnDataSetId);
         _terminateByConsent(cdnDataSetId);
 
         assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpEndEpoch, vm.getBlockNumber());
-        assertTrue(_railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).cdnRailId), "CDN rail stays");
-        assertTrue(
-            _railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).cacheMissRailId), "cache-miss rail stays"
-        );
+        assertTrue(_railExists(info.cdnRailId), "CDN rail stays");
+        assertTrue(_railExists(info.cacheMissRailId), "cache-miss rail stays");
 
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
 
-        vm.prank(filBeamController);
-        FWSSFilBeamModule(address(pdpServiceWithPayments)).terminateCDNService(cdnDataSetId);
-        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
-
+        assertFalse(_railExists(info.cdnRailId), "CDN rail ended");
+        assertFalse(_railExists(info.cacheMissRailId), "cache-miss rail ended");
         assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId, 0);
     }
 
-    function testAbandonmentReverts() public {
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
+    function testAbandonmentBeforeProvingReturnsTheLockToThePayer() public {
+        vm.roll(vm.getBlockNumber() + 100);
+
+        // without CDN rails the PDP rail is the only one to terminate
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(filecoinPayV2.terminateRail.selector), 1);
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit FWSSDataSetModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit DataSetAbandoned(dataSetId, pdpRailId, 0, 0);
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+
+        assertFalse(_rail().exists(), "rail terminated");
+        assertEq(_balance(serviceProvider), _feesReceived(), "the payee forfeits the termination fee");
+        assertEq(_balance(payer), FUNDED - FEES, "the payer gets the whole lock back");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, 0, "data set cleared");
+        assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0, "rail mapping cleared");
+    }
+
+    function testAbandonmentPaysOnlyProvenEpochs() public {
+        uint256 rate = _rateForLeaves(4 * leavesPerPiece);
+        _startAndProveFirstPeriod();
+        uint256 lastProven = vm.getBlockNumber();
+        _mockLastProvenEpoch(lastProven);
+        vm.roll(lastProven + PDP_INACTIVITY_WINDOW + 1);
+
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit DataSetAbandoned(dataSetId, pdpRailId, 0, 0);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+
+        uint256 earned = (_deadline(0) - createdAt) * rate;
+        assertFalse(_rail().exists(), "rail terminated");
+        assertEq(
+            _balance(serviceProvider), _feesReceived() + afterPayV2Fee(earned), "the payee gets the proven period only"
+        );
+        assertEq(_balance(payer), FUNDED - FEES - earned, "the payer gets the unproven epochs and the lock back");
+        assertEq(pdpServiceWithPayments.provingActivationEpoch(dataSetId), 0, "proving activation epoch cleared");
+    }
+
+    function testAbandonmentRefundsWhatTheCloseWouldHoldWhenTheUnlockLetsSettlementAdvance() public {
+        _startProving();
+        vm.roll(createdAt + 100);
+        _settle();
+        uint256 withdrawn = _withdrawAll();
+        _mockLastProvenEpoch(createdAt);
+        // As in the consent test, but the whole reserve returns too and funds more of the open period 30.
+        vm.roll(_deadline(29) + 2500);
+
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+
+        assertFalse(_rail().exists(), "rail terminated");
+        assertEq(_balance(serviceProvider), _feesReceived(), "no unproven epoch is paid");
+        assertEq(_balance(payer) + withdrawn, FUNDED - FEES, "the payer gets every unproven epoch and the lock back");
+    }
+
+    function testAbandonmentAtInactivityWindowBoundaryReverts() public {
+        _startAndProveFirstPeriod();
+        uint256 lastProven = vm.getBlockNumber();
+        _mockLastProvenEpoch(lastProven);
+        vm.roll(lastProven + PDP_INACTIVITY_WINDOW);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Errors.DataSetNotAbandoned.selector, dataSetId, lastProven + PDP_INACTIVITY_WINDOW, vm.getBlockNumber()
+            )
+        );
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+    }
+
+    function testAbandonmentEndsCDNRails() public {
+        uint256 cdnDataSetId = _create(true);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(cdnDataSetId);
+        uint256 payerBefore = _balance(payer);
+        uint256 payeeBefore = _balance(serviceProvider);
+
+        // the PDP rail and both CDN rails, once each
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(filecoinPayV2.terminateRail.selector), 3);
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit DataSetAbandoned(cdnDataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
+        vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
+        emit CDNServiceTerminated(address(mockPDPVerifier), cdnDataSetId, info.cacheMissRailId, info.cdnRailId);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
+
+        assertFalse(_railExists(info.cacheMissRailId), "cache-miss rail deleted");
+        assertFalse(_railExists(info.cdnRailId), "CDN rail deleted");
+        assertEq(
+            _balance(payer),
+            payerBefore + TERMINATE_FEE + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + DEFAULT_CDN_LOCKUP_AMOUNT,
+            "every lock returns to the payer"
+        );
+        assertEq(_balance(serviceProvider), payeeBefore, "the payee forfeits the termination fee");
+    }
+
+    function testAbandonmentEndsCDNRailAfterPayerEndedCacheMissRail() public {
+        uint256 cdnDataSetId = _create(true);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(cdnDataSetId);
+        address fwss = address(pdpServiceWithPayments);
+        uint256 token = uint256(uint160(address(mockUSDFC)));
+        vm.prank(payer);
+        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(cdnDataSetId), token);
+        uint256 payerBefore = _balance(payer);
+
+        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
+        emit DataSetAbandoned(cdnDataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
+
+        assertFalse(_railExists(info.cdnRailId), "CDN rail deleted");
+        assertEq(
+            _balance(payer),
+            payerBefore + TERMINATE_FEE + DEFAULT_CDN_LOCKUP_AMOUNT,
+            "PDP reserve and CDN lock returned"
+        );
+        assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId, 0, "data set cleared");
     }
 
     function testConsentRefundsWhatTheCloseWouldHoldWhenTheUnlockLetsSettlementAdvance() public {
@@ -346,9 +466,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         // In the same block the close settles no epoch, so FilecoinPayV2 runs no callback to release the held payment.
         vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentSettled(
-            dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), held, 0, 0
-        );
+        emit PDPPaymentSettled(dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), held, 0, 0);
         _terminateByConsent(dataSetId);
 
         // the close pays the fee and the held payment in one disburse
@@ -368,9 +486,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         uint256 held = (vm.getBlockNumber() - createdAt) * rate;
 
         vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentSettled(
-            dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), 0, held, 0
-        );
+        emit PDPPaymentSettled(dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), 0, held, 0);
         _terminateByConsent(dataSetId);
 
         assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE));
@@ -451,12 +567,29 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0);
     }
 
-    function testDeleteOfACDNDataSetWhoseRailThePayerEndedReverts() public {
+    function testDeleteOfACDNDataSetWhoseRailThePayerEndedEndsCDNRails() public {
         uint256 cdnDataSetId = _create(true);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(cdnDataSetId);
         _payerEndsRail(cdnDataSetId);
+        uint256 payerBefore = _balance(payer);
+        uint256 payeeBefore = _balance(serviceProvider);
 
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
+        // both CDN rails, once each
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(filecoinPayV2.terminateRail.selector), 2);
+        vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
+        emit CDNServiceTerminated(address(mockPDPVerifier), cdnDataSetId, info.cacheMissRailId, info.cdnRailId);
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
+
+        assertFalse(_railExists(info.cacheMissRailId), "cache-miss rail deleted");
+        assertFalse(_railExists(info.cdnRailId), "CDN rail deleted");
+        assertEq(
+            _balance(payer),
+            payerBefore + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + DEFAULT_CDN_LOCKUP_AMOUNT,
+            "CDN locks return to the payer"
+        );
+        assertEq(_balance(serviceProvider), payeeBefore, "payee gets nothing from the CDN rails");
+        assertEq(_balance(filBeamBeneficiary), 0, "FilBeam gets nothing from the CDN rails");
+        assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId, 0, "data set cleared");
     }
 
     function testAddAfterThePayerEndedTheRailReverts() public {
@@ -538,9 +671,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         uint256 held = (vm.getBlockNumber() - createdAt) * rate;
 
         vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentSettled(
-            dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), 0, held, 0
-        );
+        emit PDPPaymentSettled(dataSetId, pdpRailId, vm.getBlockNumber(), vm.getBlockNumber(), 0, held, 0);
         _payerTerminatesService();
 
         assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(notice), "payee gets only the notice");
