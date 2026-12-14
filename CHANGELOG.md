@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   In the same script FWSS locks the terminate fee and the CDN lockups on the new rails and pays the creation fee to the payee, and FilecoinPayV2 reverts the script when the balance is short.
   The stored rail IDs are FilecoinPayV2 rail hashes.
   Record zero and terms registered before the field existed read `0`, so their data sets stay on FilecoinPayV1 as before.
-  The other data set callbacks still act on FilecoinPayV1 rails, so FilecoinPayV2 data sets do not yet work end to end.
+  FilecoinPayV2 data sets do not yet support the service provider's one-sided termination or abandonment.
 - The FWSS ABI adds `DataSetIdTooLarge` and `UnsupportedPayVersion`.
 
 ### Changed
