@@ -172,7 +172,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         emit FWSSProvingModule.PDPPaymentSettled(id, RailId.unwrap(rail), fromEpoch, toEpoch, payout, refund, held);
     }
 
-    function _assertNoSettledEvent() internal {
+    function _assertNoSettledEvent() internal view {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i; i < logs.length; i++) {
             assertNotEq(logs[i].topics[0], FWSSProvingModule.PDPPaymentSettled.selector, "no settle callback ran");
