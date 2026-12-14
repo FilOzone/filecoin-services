@@ -24,6 +24,7 @@ import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
 import {FWSSFilBeamModule} from "../../src/modules/FWSSFilBeamModule.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
+import {afterPayV2Fee} from "../helpers/FilecoinPayV2Fee.sol";
 import {FilecoinWarmStorageServiceFixture} from "../helpers/FilecoinWarmStorageServiceFixture.sol";
 
 contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixture {
@@ -188,6 +189,15 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         return filecoinPayV2.balanceOf(account, uint256(uint160(address(mockUSDFC))));
     }
 
+    /// @dev What the payee keeps of the creation and add fees; FilecoinPayV2 takes its fee from each payout
+    function _feesReceived() private pure returns (uint256) {
+        return afterPayV2Fee(CREATE_DATA_SET_FEE) + afterPayV2Fee(ADD_PIECES_BASE_FEE + 4 * ADD_PIECES_PER_PIECE_FEE);
+    }
+
+    function _auctionBalance() private view returns (uint256) {
+        return _balance(vm.computeCreateAddress(address(filecoinPayV2), 1));
+    }
+
     function testConsentPaysProvenEpochsAndFeeAndRefundsTheRest() public {
         uint256 rate = _rateForLeaves(4 * leavesPerPiece);
         assertGt(_pdpRateLockup(), 0, "adding pieces locked the rate");
@@ -204,7 +214,11 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         uint256 earned = (_deadline(0) - createdAt) * rate;
         assertEq(_rail().available, 0, "rail emptied");
         assertEq(_rail().incomingRate, 0, "rail terminated");
-        assertEq(_balance(serviceProvider), FEES + earned + TERMINATE_FEE, "payee paid the proven period and the fee");
+        assertEq(
+            _balance(serviceProvider),
+            _feesReceived() + afterPayV2Fee(earned) + afterPayV2Fee(TERMINATE_FEE),
+            "payee paid the proven period and the fee"
+        );
         assertEq(
             _balance(payer), FUNDED - FEES - earned - TERMINATE_FEE, "payer gets the lock and the open period back"
         );
@@ -218,7 +232,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         _terminateByConsent(dataSetId);
 
-        assertEq(_balance(serviceProvider), FEES + TERMINATE_FEE);
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE));
         assertEq(_balance(payer), FUNDED - FEES - TERMINATE_FEE);
     }
 
@@ -231,7 +245,11 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         _terminateByConsent(dataSetId);
 
-        assertEq(_balance(serviceProvider), FEES + TERMINATE_FEE, "unfunded epochs are not paid from the lock");
+        assertEq(
+            _balance(serviceProvider),
+            _feesReceived() + afterPayV2Fee(TERMINATE_FEE),
+            "unfunded epochs are not paid from the lock"
+        );
         assertEq(_balance(payer), locked - TERMINATE_FEE, "payer gets the lock back");
     }
 
@@ -313,7 +331,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         _terminateByConsent(dataSetId);
 
-        assertEq(_balance(serviceProvider), FEES + TERMINATE_FEE, "no unproven epoch is paid");
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE), "no unproven epoch is paid");
         assertEq(_balance(payer) + withdrawn, FUNDED - FEES - TERMINATE_FEE, "payer gets every unproven epoch back");
         assertEq(_rail().available, 0, "rail emptied");
     }
@@ -333,7 +351,12 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         );
         _terminateByConsent(dataSetId);
 
-        assertEq(_balance(serviceProvider), FEES + TERMINATE_FEE + held, "payee gets the proven held payment");
+        // the close pays the fee and the held payment in one disburse
+        assertEq(
+            _balance(serviceProvider),
+            _feesReceived() + afterPayV2Fee(TERMINATE_FEE + held),
+            "payee gets the proven held payment"
+        );
         assertEq(_balance(payer), FUNDED - FEES - TERMINATE_FEE - held, "payer gets the lock back");
     }
 
@@ -350,7 +373,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         );
         _terminateByConsent(dataSetId);
 
-        assertEq(_balance(serviceProvider), FEES + TERMINATE_FEE);
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE));
         assertEq(_balance(payer), FUNDED - FEES - TERMINATE_FEE);
     }
 
@@ -448,6 +471,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _startProving();
         vm.roll(_deadline(0) - challengeWindow / 2);
         _settle();
+        uint256 held = (vm.getBlockNumber() - createdAt) * rate;
         _prove(dataSetId);
         uint256 withdrawn = _withdrawAll();
         // The close settles no epoch, so it resolves the held payment of the proven period 0 itself. The unlock then
@@ -457,7 +481,12 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _terminateByConsent(dataSetId);
 
         uint256 earned = (_deadline(0) - createdAt) * rate;
-        assertEq(_balance(serviceProvider), FEES + TERMINATE_FEE + earned, "payee gets only the proven period");
+        // the close disburses the fee with the held payment, and the settlement after the unlock pays the rest of period 0
+        assertEq(
+            _balance(serviceProvider),
+            _feesReceived() + afterPayV2Fee(TERMINATE_FEE + held) + afterPayV2Fee(earned - held),
+            "payee gets only the proven period"
+        );
         assertEq(_balance(payer) + withdrawn, FUNDED - FEES - TERMINATE_FEE - earned, "payer gets the rest back");
         assertEq(_rail().available, 0, "rail emptied");
     }
@@ -487,7 +516,11 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         uint256 earned = (_deadline(0) - createdAt) * rate;
         assertFalse(_rail().exists(), "rail terminated");
         assertEq(_rail().available, 0, "rail emptied");
-        assertEq(_balance(serviceProvider), FEES + earned + notice, "payee paid the proven period and the notice");
+        assertEq(
+            _balance(serviceProvider),
+            _feesReceived() + afterPayV2Fee(earned) + afterPayV2Fee(notice),
+            "payee paid the proven period and the notice"
+        );
         assertEq(_balance(payer), FUNDED - FEES - earned - notice, "payer gets the reserve and the open period back");
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
@@ -510,7 +543,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         );
         _payerTerminatesService();
 
-        assertEq(_balance(serviceProvider), FEES + notice, "payee gets only the notice");
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(notice), "payee gets only the notice");
         assertEq(_balance(payer), FUNDED - FEES - notice, "payer gets the reserve and the held payment back");
     }
 
@@ -523,9 +556,13 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         _payerTerminatesService();
 
-        assertEq(_balance(serviceProvider), FEES + notice, "unfunded epochs are not paid from the lock");
+        assertEq(
+            _balance(serviceProvider),
+            _feesReceived() + afterPayV2Fee(notice),
+            "unfunded epochs are not paid from the lock"
+        );
         assertEq(_balance(payer), locked - notice, "payer gets the reserve back");
-        assertEq(_balance(payer) + withdrawn + _balance(serviceProvider), FUNDED);
+        assertEq(_balance(payer) + withdrawn + _balance(serviceProvider) + _auctionBalance(), FUNDED);
     }
 
     function testPayerAloneWithCDNRailsEndsOnlyThePdpRail() public {
