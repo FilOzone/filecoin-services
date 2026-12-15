@@ -307,9 +307,12 @@ With consent the charge is the scaled terminate fee from the lifecycle reserve.
 When the payer leaves alone it is the notice, `DEFAULT_LOCKUP_PERIOD` (a month) at the rail's rate, which the rail already locks as `pdpRateLockup`; the lifecycle reserve returns to the payer.
 A scheduled removal lowers the notice only from the next proving period, when the rate drops.
 The returned balance can let `terminateRail` settle epochs the payer had not funded; the callback pays the proven ones and returns the rest, so the empty rail pays nothing as debt.
+Each settle reaches only as far as the payer's balance, and a refund in the callback funds further epochs only for a later settle.
+So when the payer has run out of funds and faulted periods come before proven ones, the close can stop short of the proven epochs and they go unpaid.
+Settling the rail on FilecoinPayV2 before terminating pays more of them, one funded stretch per settle.
 FWSS emits `PDPPaymentTerminated` and `ServiceTerminated`.
 From then on FWSS rejects added pieces, scheduled removals and proofs, including a proof in the termination block, and a `nextProvingPeriod` in the same block leaves the rail alone.
-`dataSetDeleted` can follow in the same block.
+`dataSetDeleted` can follow in the same block, unless that block is the one where the first `nextProvingPeriod` started proving.
 The payer can also end the PDP rail on FilecoinPayV2 directly, which FWSS cannot block.
 FilecoinPayV2 then settles the rail without the `settleRail` callback and pays the payee the whole rail balance: the rate lockup, the terminate fee reserve and any held payment, proven or not.
 FWSS gets no notice of it.
