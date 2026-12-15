@@ -181,8 +181,6 @@ These scripts now follow forge/cast's environment variable conventions. Set the 
 - `warm-storage-deploy-all.sh` requires:
   - The [evm assembler](../../README.md) on `PATH`: FWSS runs on the ERC-8167 dispatcher, which `make erc8167` builds.
   - `USDFC_TOKEN_ADDRESS` on devnet (chain `31415926`); calibnet and mainnet default to their USDFC.
-  - Optional: `WFIL_ADDRESS` - the WFIL token FilecoinPayV2 charges its lower fee on. Calibnet and mainnet default to their WFIL, devnet to the zero address.
-  - A reused `FILECOIN_PAY_V2_ADDRESS` must run FilecoinPayV2 `3f9983d` or later: FWSS's scripts need its permission bits and opcodes.
   - Optional: `CHALLENGE_FINALITY` - Challenge finality parameter for PDPVerifier. Defaults to `5` on devnet, `10` on calibnet and `150` on mainnet.
   - Optional: `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE`, `FILBEAM_CONTROLLER_ADDRESS`, `FILBEAM_BENEFICIARY_ADDRESS`.
   - Optional: `<NAME>_ADDRESS` for any contract to use instead of deploying it, e.g. `PDP_VERIFIER_IMPLEMENTATION_ADDRESS`. Addresses recorded in `deployments.json` for the chain count too, so clear the chain's entry for a fresh devnet.
