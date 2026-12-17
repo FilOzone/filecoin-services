@@ -91,9 +91,6 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         } else {
             // A FilecoinPayV2 rail ends at once, so a proof in its last block would earn nothing.
             require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
-
-            // The proof succeeds so the repair persists, and earns nothing on a rail that is gone.
-            if (filecoinPayV2.reconcileClosedPdpRail(info)) return;
         }
 
         if (provenThisPeriod[dataSetId]) {
@@ -118,6 +115,9 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         if (windowStart > block.number) {
             revert Errors.ChallengeWindowTooEarly(dataSetId, windowStart, block.number);
         }
+        // PDPVerifier records activity if we return successfully, even when the payer already left.
+        if (!_isV1Rail(info.pdpRailId) && filecoinPayV2.reconcileClosedPdpRail(info)) return;
+
         provenThisPeriod[dataSetId] = true;
         uint256 currentPeriod = getProvingPeriodForEpoch(dataSetId, block.number);
         provenPeriods[dataSetId][currentPeriod >> 8] |= 1 << (currentPeriod & 255);

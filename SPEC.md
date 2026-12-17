@@ -319,7 +319,7 @@ Use FilecoinPayV2's `RailTerminated` for the actual close block.
 Only FilecoinPayV1 uses `PDPPaymentTerminated`.
 The payer can also terminate directly on FilecoinPayV2, bypassing the callback and forfeiting the entire rail balance to the payee.
 The next `terminateService`, proof, `nextProvingPeriod` or `dataSetDeleted` that detects the missing rail clears the recorded locks without another payout.
-A proof that detects the exit earns nothing.
+A proof that detects the exit must still pass the challenge and deadline checks and earns nothing.
 FWSS rejects new pieces, scheduled removals and proofs once it records the end.
 `dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set while either of its CDN rails is live, so their lockup is not stranded; `terminateCDNService` or the payer ends them first.
 The abandonment path of `dataSetDeleted` reverts with `UnsupportedPayVersion` until it supports FilecoinPayV2.
