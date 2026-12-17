@@ -186,9 +186,7 @@ library LibRailsV2 {
     }
 
     /// @notice Clears payment state when the payer already closed the PDP rail.
-    /// @dev A missing rail reads as ended only at the FilecoinPayV2 address that created it; an upgrade that points FWSS
-    /// at another FilecoinPayV2 must move the rails first. A live rail can hold zero rate and balance, so existence
-    /// comes from settledUpTo, which a live rail never resets to zero.
+    /// @dev A live rail can have zero rate and balance, but its settledUpTo is always nonzero.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param info The data set's record, for a FilecoinPayV2 PDP rail
     /// @return True when the rail was gone and the record now shows the data set ended
