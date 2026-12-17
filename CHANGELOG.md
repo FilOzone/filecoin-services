@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - FWSS detects a direct payer exit on FilecoinPayV2 during termination, proving or deletion.
   Deletion checks the PDP and both CDN rails in a single FilecoinPayV2 script.
   FilecoinPayV2 abandonment remains unsupported.
+- FWSS skips the empty proof bitmap when deleting a data set in the block that activated proving.
 - FWSS builds against FilecoinPayV2 `02d13a8`.
   FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope and the payer still authorizes FWSS with `CREATE_RAIL`.
   FWSS terminates the cache-miss and CDN rails in separate scripts so a revert on one rail does not block the other.

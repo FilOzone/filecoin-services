@@ -360,7 +360,8 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Clean up proving-related state
         delete provingDeadlines[dataSetId];
         delete provenThisPeriod[dataSetId];
-        if (activation != 0) {
+        // The activation block precedes period zero and has no proof bitmap to clear.
+        if (activation != 0 && block.number > activation) {
             uint256 lastPeriod = LibProving.provingPeriodForEpoch(activation, block.number, maxProvingPeriod);
             uint256 lastSlot = lastPeriod >> 8;
             for (uint256 slot = 0; slot <= lastSlot; slot++) {

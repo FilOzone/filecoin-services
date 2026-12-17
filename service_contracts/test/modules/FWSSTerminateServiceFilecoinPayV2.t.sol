@@ -509,6 +509,16 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _nextProvingPeriod(dataSetId, _deadline(1) - challengeWindow / 2, 3 * leavesPerPiece);
     }
 
+    function testDeleteAfterConsentInActivationBlock() public {
+        _startProving();
+        _terminateByConsent(dataSetId);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, 0);
+        assertEq(pdpServiceWithPayments.provingActivationEpoch(dataSetId), 0);
+        assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0);
+    }
+
     function testDeleteAfterConsentClearsTheDataSet() public {
         _terminateByConsent(dataSetId);
 
