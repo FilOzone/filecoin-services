@@ -172,7 +172,9 @@ Scheduling piece removals on FilecoinPayV2 pays its fee to the payee at once, wi
 Adding pieces on FilecoinPayV2 sets the PDP rail's rate, moves the rate's lockup on the rail, and pays the add fee to the payee, in one script.
 After piece removals, `nextProvingPeriod` on FilecoinPayV2 sets the PDP rail's rate for the remaining leaf count and unlocks the lockup difference, in one script with no fee.
 That grant has no rate or lockup allowance like the FilecoinPayV1 operator approval, so only FWSS's own logic bounds what it locks and charges on those rails.
-The rest of this specification after creation still describes FilecoinPayV1 rails; FilecoinPayV2 data sets do not yet support termination or the CDN flows.
+On FilecoinPayV2, `terminateCDNService` submits separate `TERMINATERAIL` scripts for the cache-miss and CDN rails.
+If the payer has already closed one rail, FWSS can still close the other.
+The PDP termination flow below applies to FilecoinPayV1.
 Funds flow to providers over time based on the storage rate.
 
 **Lockup**: To protect providers from non-payment, FWSS requires clients to maintain a 30-day reserve of funds. This "lockup" guarantees the provider will be paid for at least 30 days even if the client stops adding funds. The lockup is not a pre-payment—funds still flow to the provider gradually—but it cannot be withdrawn while the storage agreement is active.
