@@ -89,8 +89,11 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         if (_isV1Rail(info.pdpRailId)) {
             LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
         } else {
-            // A FilecoinPayV2 rail ends at once, so a proof in its last block would earn nothing.
-            require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+            // Proofs stop at the notice deadline even when nobody has closed the rail yet.
+            require(
+                info.pdpEndEpoch == 0 || block.number < info.pdpEndEpoch,
+                Errors.DataSetPaymentAlreadyTerminated(dataSetId)
+            );
         }
 
         if (provenThisPeriod[dataSetId]) {
@@ -241,8 +244,7 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
                 terms.tokenDecimals,
                 paymentContract
             );
-        } else if (info.pdpEndEpoch == 0) {
-            // A terminated FilecoinPayV2 rail is gone and has no rate left to update.
+        } else if (info.pdpEndEpoch == 0 || block.number < info.pdpEndEpoch) {
             // The rate may already be right, set by a later piecesAdded or kept by rounding. setRate settles first and
             // reverts for a payer who is behind, which an unchanged rate must not do, as on FilecoinPayV1.
             if (LibRailsV2.rateLockup(newRate) == info.pdpRateLockup) return;
@@ -373,12 +375,13 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         uint256 payout;
         uint256 refund;
         uint256 stillHeld;
+        uint256 endEpoch = info.pdpEndEpoch;
         if (heldAmount != 0) {
             (payout, refund, stillHeld) = _resolveHeld(dataSetId, activationEpoch, prevSettledEpoch, heldAmount);
         }
         if (addsBalance != 0) {
             (uint256 addsPayout, uint256 addsRefund, uint256 addsHeld) =
-                _splitByProofs(dataSetId, activationEpoch, prevSettledEpoch, settledUpTo, addsBalance);
+                _splitByProofs(dataSetId, activationEpoch, prevSettledEpoch, settledUpTo, addsBalance, endEpoch);
             payout += addsPayout;
             refund += addsRefund;
             stillHeld += addsHeld;
@@ -386,7 +389,6 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
 
         // No proof can arrive for an ended rail, so FWSS refunds what it would hold. Holding it would let
         // terminateRail pay it to the payee as debt without a proof.
-        uint256 endEpoch = info.pdpEndEpoch;
         if (stillHeld != 0 && endEpoch != 0 && block.number >= endEpoch) {
             refund += stillHeld;
             stillHeld = 0;
@@ -500,17 +502,22 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
     /// @param fromEpoch Starting epoch (exclusive)
     /// @param toEpoch Ending epoch (inclusive)
     /// @param amount The payment for (fromEpoch, toEpoch], accrued at a single rate
+    /// @param end Scheduled or actual end of payment, or zero for an active service
     function _splitByProofs(
         uint256 dataSetId,
         uint256 activationEpoch,
         uint256 fromEpoch,
         uint256 toEpoch,
-        uint256 amount
+        uint256 amount,
+        uint256 end
     ) internal view returns (uint256 payout, uint256 refund, uint256 held) {
-        (uint256 provenEpochCount, uint256 heldFrom) = _findProvenEpochs(dataSetId, fromEpoch, toEpoch, activationEpoch);
+        // A late close can settle a proven period that straddles the end. Refund the tail at the original rate.
+        uint256 through = end == 0 ? toEpoch : Math.min(end, toEpoch);
+        if (through <= fromEpoch || through <= activationEpoch) return (0, amount, 0);
+        (uint256 provenEpochCount, uint256 heldFrom) = _findProvenEpochs(dataSetId, fromEpoch, through, activationEpoch);
         uint256 totalEpochs = toEpoch - fromEpoch;
         payout = (amount * provenEpochCount) / totalEpochs;
-        held = (amount * (toEpoch - heldFrom)) / totalEpochs;
+        held = (amount * (through - heldFrom)) / totalEpochs;
         refund = amount - payout - held;
     }
 

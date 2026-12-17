@@ -174,8 +174,8 @@ After piece removals, `nextProvingPeriod` on FilecoinPayV2 sets the PDP rail's r
 That grant has no rate or lockup allowance like the FilecoinPayV1 operator approval, so only FWSS's own logic bounds what it locks and charges on those rails.
 On FilecoinPayV2, `terminateCDNService` submits separate `TERMINATERAIL` scripts for the cache-miss and CDN rails.
 If the payer has already closed one rail, FWSS can still close the other.
-Termination by consent or by the payer on FilecoinPayV2 ends the PDP rail at once; see Service Termination.
-The rest of this specification after creation still describes FilecoinPayV1 rails; FilecoinPayV2 data sets do not yet support the service provider's one-sided termination or abandonment.
+On FilecoinPayV2, consent or payer exit ends service immediately, while provider exit starts a 30-day notice period.
+See Service Termination below.
 Funds flow to providers over time based on the storage rate.
 
 **Lockup**: To protect providers from non-payment, FWSS requires clients to maintain a 30-day reserve of funds. This "lockup" guarantees the provider will be paid for at least 30 days even if the client stops adding funds. The lockup is not a pre-payment—funds still flow to the provider gradually—but it cannot be withdrawn while the storage agreement is active.
@@ -188,7 +188,7 @@ FilecoinPayV2 has no lockup period, so FWSS locks `rate × DEFAULT_LOCKUP_PERIOD
 FWSS records the lock in `DataSetInfo.pdpRateLockup`, so a later change of `DEFAULT_LOCKUP_PERIOD` moves each rail's lock by the difference at its next rate change.
 When the payer leaves alone, the rate lock pays the payee.
 With consent, the payer gets the rate lock back less any debt.
-What the service provider's one-sided termination does with it is not settled yet.
+During provider notice the rail keeps the lock until a rate change adjusts it or closure releases it.
 An empty dataset has zero streaming lockup and retains its fixed lifecycle reserve.
 On FilecoinPayV1, creation also requires approval and available-funds headroom for the scaled monthly dataset fee, anticipating later piece additions.
 On FilecoinPayV2 the balance only has to cover the locks and the creation fee; FilecoinPayV2 reverts the script when it does not.
@@ -314,7 +314,23 @@ The callback pays proven funded epochs and refunds other funded epochs, includin
 FilecoinPayV2 pays debt for epochs beyond the funded range from the remaining lock, without checking proofs, and returns the rest to the payer.
 After a payer-only exit that debt can consume the termination fee reserve.
 
-FWSS emits `ServiceTerminated` for a service ended through FWSS.
+When the service provider calls `terminateService` without a signature, FWSS sets `pdpEndEpoch` to the request block plus `DEFAULT_LOCKUP_PERIOD`.
+The provider can still prove before that epoch.
+FWSS rejects new additions and removal requests during notice.
+Removals already scheduled can change the rate before the deadline.
+A rate change still requires a fully funded settlement.
+The payer can end the notice early without a second notice charge.
+A signed exit still pays the termination fee.
+
+At or after `pdpEndEpoch`, anyone can call `terminateService` with empty extra data to close the PDP rail without a fee.
+Proofs stop at the deadline, regardless of transaction ordering in that block.
+Deletion requires the PDP rail to be gone.
+Late finalization preserves the scheduled end and the callback refunds funded accrual past that epoch.
+The rail continues to contribute to the account drain rate until someone closes it.
+If funding runs out, FilecoinPayV2 calculates debt through the actual close block, including epochs past the scheduled end.
+
+FWSS emits `ServiceTerminated` on a termination request, including the start of notice.
+Finalizing an expired notice does not emit a second request.
 Use FilecoinPayV2's `RailTerminated` for the actual close block.
 Only FilecoinPayV1 uses `PDPPaymentTerminated`.
 The payer can also terminate directly on FilecoinPayV2, bypassing the callback and forfeiting the entire rail balance to the payee.

@@ -13,7 +13,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   In the same script FWSS locks the terminate fee and the CDN lockups on the new rails and pays the creation fee to the payee, and FilecoinPayV2 reverts the script when the balance is short.
   The stored rail IDs are FilecoinPayV2 rail hashes.
   Record zero and terms registered before the field existed read `0`, so their data sets stay on FilecoinPayV1 as before.
-  FilecoinPayV2 data sets do not yet support the service provider's one-sided termination or abandonment.
 - The FWSS ABI adds `DataSetIdTooLarge` and `UnsupportedPayVersion`.
 
 ### Changed
@@ -41,6 +40,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   Debt can consume the lifecycle reserve after the notice payment.
   Use FilecoinPayV2's `RailTerminated` for the close block.
   FWSS keeps `PDPPaymentTerminated` for FilecoinPayV1 only.
+- A provider calling `terminateService` alone on FilecoinPayV2 starts 30 days of notice.
+  The provider can prove until the deadline and the payer can leave early without a notice charge.
+  Anyone can call `terminateService` with empty extra data at or after the deadline to close the PDP rail.
+  The callback refunds funded accrual past the deadline, but FilecoinPayV2 can still pay debt through the actual close block.
+  Deletion waits for the PDP rail to close.
 - FWSS detects a direct payer exit on FilecoinPayV2 during termination, proving or deletion.
   Deletion checks the PDP and both CDN rails in a single FilecoinPayV2 script.
   FilecoinPayV2 abandonment remains unsupported.

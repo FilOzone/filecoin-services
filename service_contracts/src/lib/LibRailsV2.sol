@@ -185,8 +185,7 @@ library LibRailsV2 {
         payments.executeScript(MODIFY_RAILS, script.terminateRail().build());
     }
 
-    /// @notice Records a FilecoinPayV2 data set as ended at this block when its PDP rail is gone, as after the payer
-    /// terminated the rail
+    /// @notice Clears payment state when the payer already closed the PDP rail.
     /// @dev A missing rail reads as ended only at the FilecoinPayV2 address that created it; an upgrade that points FWSS
     /// at another FilecoinPayV2 must move the rails first. A live rail can hold zero rate and balance, so existence
     /// comes from settledUpTo, which a live rail never resets to zero.
@@ -197,7 +196,6 @@ library LibRailsV2 {
         internal
         returns (bool)
     {
-        if (info.pdpEndEpoch != 0) return false;
         if (pdpRail(payments, info).exists()) return false;
 
         endPdpPayment(info);
@@ -223,12 +221,17 @@ library LibRailsV2 {
         );
     }
 
-    /// @notice Records a data set's FilecoinPayV2 PDP payment as ended at this block, its rail gone with its balance
+    /// @notice Clears the local locks after the PDP rail has closed.
     /// @param info The data set's record
     function endPdpPayment(FWSSStorage.DataSetInfo storage info) internal {
         info.lifecycleReserveBalance = 0;
         info.pdpRateLockup = 0;
-        info.pdpEndEpoch = block.number;
+        recordPdpEnd(info);
+    }
+
+    /// @notice An early exit shortens a notice, but a late close never extends it.
+    function recordPdpEnd(FWSSStorage.DataSetInfo storage info) internal {
+        if (info.pdpEndEpoch == 0 || info.pdpEndEpoch > block.number) info.pdpEndEpoch = block.number;
     }
 
     /// @notice The lock that backs a PDP rail's rate: DEFAULT_LOCKUP_PERIOD epochs of payment, as FilecoinPayV1 keeps

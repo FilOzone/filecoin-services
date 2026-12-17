@@ -78,7 +78,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
     /// @param totalLifecycleReserve lifecycleReserveBalance after the top-up
     event LifecycleReserveToppedUp(uint256 indexed dataSetId, uint256 amountAdded, uint256 totalLifecycleReserve);
 
-    /// @notice Emitted when a service is terminated.
+    /// @notice Emitted when termination is requested, including the start of a provider notice period.
     /// @param approver The address that authorized termination: the payer, one of the payer's
     ///   session keys (SessionKeyRegistry), or the service provider. Cross-reference with
     ///   `DataSetCreated` to classify: `approver == serviceProvider` is provider-initiated;
@@ -280,11 +280,17 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
     function _terminateService(uint256 dataSetId, bytes memory extraData) private {
         DataSetInfo storage info = dataSetInfo[dataSetId];
         require(info.pdpRailId != 0, Errors.InvalidDataSetId(dataSetId));
-        require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+        bool v1 = _isV1Rail(info.pdpRailId);
+        uint256 end = info.pdpEndEpoch;
+        require(!v1 || end == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+        bool finalize = end != 0 && block.number >= end;
 
         address approver;
-        bool immediateTermination = false;
-        if (extraData.length > 0) {
+        bool immediateTermination = extraData.length > 0;
+        if (finalize) {
+            // Anyone may finish an elapsed V2 notice without a signature or another charge.
+            require(!immediateTermination, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+        } else if (immediateTermination) {
             require(
                 msg.sender == info.serviceProvider,
                 Errors.CallerNotServiceProvider(dataSetId, info.serviceProvider, msg.sender)
@@ -295,7 +301,6 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             );
             bytes memory signature = abi.decode(extraData, (bytes));
             approver = verifyTerminateServiceSignature(info.payer, dataSetId, signature);
-            immediateTermination = true;
         } else {
             require(
                 msg.sender == info.payer || msg.sender == info.serviceProvider,
@@ -304,19 +309,29 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             approver = msg.sender;
         }
 
-        if (!_isV1Rail(info.pdpRailId)) {
+        if (!v1) {
             StreamState memory rail = filecoinPayV2.pdpRail(info);
             if (!rail.exists()) {
+                require(
+                    !finalize || info.lifecycleReserveBalance != 0 || info.pdpRateLockup != 0,
+                    Errors.DataSetPaymentAlreadyTerminated(dataSetId)
+                );
                 LibRailsV2.endPdpPayment(info);
                 return;
             }
-            require(
-                immediateTermination || msg.sender == info.payer,
-                Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
-            );
-            // On V2 the lifecycle reserve holds only the scaled termination fee.
-            uint256 charge = immediateTermination ? info.lifecycleReserveBalance : info.pdpRateLockup;
-            _closePdpRailV2(dataSetId, info, rail, charge);
+            if (finalize) {
+                _closePdpRailV2(dataSetId, info, rail, 0);
+                return;
+            }
+            if (!immediateTermination && msg.sender != info.payer) {
+                require(end == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+                info.pdpEndEpoch = block.number + DEFAULT_LOCKUP_PERIOD;
+            } else {
+                // A payer accepting the provider's notice does not owe a second notice.
+                uint256 charge =
+                    immediateTermination ? info.lifecycleReserveBalance : (end == 0 ? info.pdpRateLockup : 0);
+                _closePdpRailV2(dataSetId, info, rail, charge);
+            }
 
             emit ServiceTerminated(approver, dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
             return;
@@ -396,7 +411,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         }
 
         // End proving before the callback, but keep both locks recorded so it cannot pay them as held funds.
-        info.pdpEndEpoch = block.number;
+        LibRailsV2.recordPdpEnd(info);
         filecoinPayV2.closePdpRail(dataSetId, info, charge + payout, refund);
         info.lifecycleReserveBalance = 0;
         info.pdpRateLockup = 0;

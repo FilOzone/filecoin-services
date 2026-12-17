@@ -284,14 +284,197 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(_balance(payer), locked - TERMINATE_FEE - debt);
     }
 
-    function testServiceProviderAloneReverts() public {
+    function _giveNotice() private returns (uint256 end) {
+        end = vm.getBlockNumber() + DEFAULT_LOCKUP_PERIOD;
         vm.prank(serviceProvider);
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
         pdpServiceWithPayments.terminateService(dataSetId, "");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, end);
+    }
 
+    function _finalize() private {
+        vm.prank(address(0x1234));
+        pdpServiceWithPayments.terminateService(dataSetId, "");
+    }
+
+    function testProviderNoticeReadsTheRailOnceWithoutChangingIt() public {
+        _expectPdpCalls(0);
+        _giveNotice();
+        _assertNoV1TerminationEvent();
+    }
+
+    function testProviderFinalizationUsesOneReadAndOneScript() public {
+        uint256 end = _giveNotice();
+        vm.roll(end);
+        _expectPdpCalls(1);
+        _finalize();
+        _assertNoV1TerminationEvent();
+    }
+
+    function testProviderNoticeLateDirectExitClearsLocksOnce() public {
+        uint256 end = _giveNotice();
+        _payerEndsRail(dataSetId);
+        vm.roll(end + 1);
+        _finalize();
+        assertEq(_pdpRateLockup(), 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, end);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _finalize();
+    }
+
+    function testProviderNoticeStopsProofAtDeadlineBeforeOrAfterClose() public {
+        _startProving();
+        uint256 end = _giveNotice();
+        vm.roll(end - maxProvingPeriod / 2);
+        _nextProvingPeriod(dataSetId, end, 4 * leavesPerPiece);
+        vm.roll(end);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _prove(dataSetId);
+        _finalize();
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _prove(dataSetId);
+    }
+
+    function testProviderNoticeDoesNotPayOrExtendAndOnlyFinalizesOnce() public {
+        uint256 before = _balance(payer);
+        uint256 end = _giveNotice();
+        assertEq(_balance(payer), before);
+        assertEq(_balance(serviceProvider), _feesReceived());
+        assertTrue(_rail().exists());
+        vm.roll(end - 1);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
         vm.prank(serviceProvider);
-        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
         pdpServiceWithPayments.terminateService(dataSetId);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Errors.CallerNotPayerOrPayee.selector, dataSetId, payer, serviceProvider, address(0x1234)
+            )
+        );
+        _finalize();
+
+        vm.roll(end);
+        _finalize();
+        assertFalse(_rail().exists());
+        assertEq(_balance(payer), FUNDED - FEES);
+        assertEq(_balance(serviceProvider), _feesReceived());
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _finalize();
+    }
+
+    function testProviderNoticeAllowsProofBeforeEndButNotAtEnd() public {
+        _startProving();
+        uint256 end = _giveNotice();
+        uint256 period = DEFAULT_LOCKUP_PERIOD / maxProvingPeriod - 1;
+        assertEq(_deadline(period), end);
+        vm.roll(end - maxProvingPeriod / 2);
+        _nextProvingPeriod(dataSetId, end - 1, 4 * leavesPerPiece);
+        vm.roll(end - 1);
+        _prove(dataSetId);
+        vm.roll(end);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _prove(dataSetId);
+        _finalize();
+        uint256 earned = maxProvingPeriod * _rateForLeaves(4 * leavesPerPiece);
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(earned));
+        assertEq(_balance(payer), FUNDED - FEES - earned);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _prove(dataSetId);
+    }
+
+    function testProviderNoticeLateCloseRefundsEvenProvenEpochsBeyondEnd() public {
+        _startProving();
+        vm.roll(createdAt + maxProvingPeriod - challengeWindow / 2);
+        uint256 end = _giveNotice();
+        vm.roll(end - maxProvingPeriod / 2);
+        _nextProvingPeriod(dataSetId, end - 1, 4 * leavesPerPiece);
+        vm.roll(end - 1);
+        _prove(dataSetId);
+        vm.roll(end + 1);
+        _finalize();
+        uint256 earned = (maxProvingPeriod - challengeWindow / 2) * _rateForLeaves(4 * leavesPerPiece);
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(earned));
+        assertEq(_balance(payer), FUNDED - FEES - earned);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, end);
+    }
+
+    function testProviderNoticeCannotDeleteLiveRailEvenAfterEnd() public {
+        uint256 end = _giveNotice();
+        vm.roll(end + 1);
+        vm.expectRevert(abi.encodeWithSelector(Errors.PaymentRailsNotFinalized.selector, dataSetId, end));
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+        assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), dataSetId);
+        _finalize();
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+        assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0);
+    }
+
+    function testPayerCanLeaveDuringProviderNoticeWithoutAnotherNoticePayment() public {
+        uint256 end = _giveNotice();
+        vm.roll(end - 1);
+        _payerTerminatesService();
+        assertEq(_balance(payer), FUNDED - FEES);
+        assertEq(_balance(serviceProvider), _feesReceived());
+        assertFalse(_rail().exists());
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, end - 1);
+    }
+
+    function testDirectPayerExitDuringProviderNoticeStopsProofs() public {
+        _startProving();
+        _giveNotice();
+        vm.roll(_deadline(0) - challengeWindow / 2);
+        _payerEndsRail(dataSetId);
+        uint256 paid = _balance(serviceProvider);
+        _prove(dataSetId);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertEq(_pdpRateLockup(), 0);
+        assertEq(_balance(serviceProvider), paid);
+    }
+
+    function testProviderNoticeRepricesRemovalsAndRejectsAdditions() public {
+        _scheduleRemoval();
+        _giveNotice();
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _addPieces(dataSetId, 1);
+        _nextProvingPeriod(dataSetId, _deadline(0), 3 * leavesPerPiece);
+        assertEq(_rail().incomingRate, _rateForLeaves(3 * leavesPerPiece));
+        assertEq(_pdpRateLockup(), _rateForLeaves(3 * leavesPerPiece) * DEFAULT_LOCKUP_PERIOD);
+    }
+
+    function testPendingRemovalsDoNotRepriceAtNoticeEnd() public {
+        _scheduleRemoval();
+        uint256 end = _giveNotice();
+        vm.roll(end);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 0);
+        _nextProvingPeriod(dataSetId, end + maxProvingPeriod, 3 * leavesPerPiece);
+    }
+
+    function testProviderNoticeUnchangedRateAllowsAnUnfundedPayer() public {
+        _scheduleRemoval();
+        _giveNotice();
+        _withdrawAll();
+        vm.roll(createdAt + 1);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 0);
+        _nextProvingPeriod(dataSetId, _deadline(0), 4 * leavesPerPiece);
+    }
+
+    function testProviderNoticeChangedRateStillRequiresFundedSettlement() public {
+        _scheduleRemoval();
+        _giveNotice();
+        _withdrawAll();
+        vm.roll(createdAt + 1);
+        vm.expectRevert(FilecoinPayV2.Behind.selector);
+        _nextProvingPeriod(dataSetId, _deadline(0), 3 * leavesPerPiece);
+    }
+
+    function testLateProviderCloseWithEmptyAccountPaysDefaultDebtThroughCloseBlock() public {
+        uint256 end = _giveNotice();
+        vm.roll(end);
+        _settle();
+        _withdrawAll();
+        vm.roll(end + 100);
+        _finalize();
+        uint256 debt = _rateForLeaves(4 * leavesPerPiece) * 100;
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(debt));
+        assertEq(_balance(payer), TERMINATE_FEE + _rateForLeaves(4 * leavesPerPiece) * DEFAULT_LOCKUP_PERIOD - debt);
     }
 
     function testAddAfterTerminationReverts() public {
