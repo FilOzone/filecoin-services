@@ -138,9 +138,10 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         onlyPDPVerifier
     {
         DataSetInfo storage info = dataSetInfo[dataSetId];
+        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
+
         // A FilecoinPayV2 rail that is gone ends the data set at this block, so _updateRateAfterRemovals skips it.
         if (!_isV1Rail(info.pdpRailId)) filecoinPayV2.reconcileClosedPdpRail(info);
-        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
 
         uint256 activationEpoch = provingActivationEpoch[dataSetId];
         if (provingDeadlines[dataSetId] == NO_PROVING_DEADLINE) {

@@ -447,6 +447,15 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _nextProvingPeriod(dataSetId, end + maxProvingPeriod, 3 * leavesPerPiece);
     }
 
+    function testNextProvingPeriodAfterNoticeEndRevertsWithoutCallingPay() public {
+        uint256 end = _giveNotice();
+        vm.roll(end + 1);
+
+        vm.expectCall(address(filecoinPayV2), bytes(""), 0);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentBeyondEndEpoch.selector, dataSetId, end, end + 1));
+        _nextProvingPeriod(dataSetId, end + maxProvingPeriod, 4 * leavesPerPiece);
+    }
+
     function testProviderNoticeUnchangedRateAllowsAnUnfundedPayer() public {
         _scheduleRemoval();
         _giveNotice();
