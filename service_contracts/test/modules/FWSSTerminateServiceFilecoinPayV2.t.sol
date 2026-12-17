@@ -341,6 +341,8 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         vm.prank(filBeamController);
         FWSSFilBeamModule(address(pdpServiceWithPayments)).terminateCDNService(cdnDataSetId);
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(IExtsload.extsload.selector), 0);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 1);
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), cdnDataSetId, "");
 
         assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId, 0);

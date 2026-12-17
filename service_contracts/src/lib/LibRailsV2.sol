@@ -8,6 +8,7 @@ import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@fileco
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../Errors.sol";
 import {RailRateUpdated, CDNServiceTerminated} from "./LibRails.sol";
+import {PAY_VERSION_FILECOIN_PAY_V2} from "./StorageTerms.sol";
 import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
@@ -203,15 +204,23 @@ library LibRailsV2 {
         return true;
     }
 
-    /// @notice Reports whether the data set has no live CDN rail left on FilecoinPayV2
-    /// @param payments The FilecoinPayV2 contract instance
-    /// @param info The data set's record
-    /// @return True when the data set never had CDN rails or both are gone
-    function cdnRailsEnded(FilecoinPayV2 payments, FWSSStorage.DataSetInfo storage info) internal view returns (bool) {
-        if (info.cdnRailId == 0) return true;
-        IExtsload extsload = IExtsload(address(payments));
-        return !RailIdLibrary.getRail(extsload, RailId.wrap(info.cdnRailId)).exists()
-            && !RailIdLibrary.getRail(extsload, RailId.wrap(info.cacheMissRailId)).exists();
+    /// @notice Checks all rails before deletion, including a PDP rail whose notice has elapsed.
+    function requireRailsClosed(FilecoinPayV2 payments, uint256 dataSetId, FWSSStorage.DataSetInfo storage info)
+        internal
+    {
+        bool hasCDN = info.cdnRailId != 0;
+        ScriptBuilder script = newScript().extsload(bytes32(info.pdpRailId));
+        if (hasCDN) script = script.extsload(bytes32(info.cdnRailId)).extsload(bytes32(info.cacheMissRailId));
+        bytes32[] memory rails = payments.executeScript(MODIFY_RAILS, script.build());
+
+        // Pay deletes the entire stream word on termination. An active rail always has a nonzero settled epoch.
+        bool pdpClosed = rails[0] == bytes32(0);
+        require(pdpClosed || info.pdpEndEpoch != 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
+        require(pdpClosed, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
+        require(
+            !hasCDN || (rails[1] == bytes32(0) && rails[2] == bytes32(0)),
+            Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
+        );
     }
 
     /// @notice Records a data set's FilecoinPayV2 PDP payment as ended at this block, its rail gone with its balance

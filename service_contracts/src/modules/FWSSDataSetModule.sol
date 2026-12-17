@@ -296,8 +296,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
     /**
      * @notice Handles data set deletion after voluntary termination or via the abandonment path.
      * @dev Called by the PDPVerifier contract when a data set is deleted.
-     *      When pdpEndEpoch == 0 the rail was never terminated via terminateService; FWSS verifies
-     *      30-day inactivity and performs inline teardown so a keeper needs only one transaction.
+     *      FilecoinPayV2 requires all rails to be closed. FilecoinPayV1 also allows inline teardown after inactivity.
      * @param dataSetId The ID of the data set being deleted
      */
     function dataSetDeleted(
@@ -316,13 +315,11 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Cache before either branch clears it — needed to bound the provenPeriods loop below.
         uint256 activation = provingActivationEpoch[dataSetId];
 
-        // The payer may have ended a FilecoinPayV2 rail directly; the data set then ends at this block.
-        if (!_isV1Rail(info.pdpRailId)) filecoinPayV2.reconcileClosedPdpRail(info);
-
-        if (info.pdpEndEpoch == 0) {
-            // Abandonment path: rail was never terminated via terminateService.
-            // SP forfeits pending op-fees; lifecycle reserve returns to the payer.
-            require(_isV1Rail(info.pdpRailId), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
+        if (!_isV1Rail(info.pdpRailId)) {
+            filecoinPayV2.requireRailsClosed(dataSetId, info);
+            delete provingActivationEpoch[dataSetId];
+        } else if (info.pdpEndEpoch == 0) {
+            // FilecoinPayV1 abandonment forfeits pending fees and returns the reserve.
             _verifyInactivity(dataSetId);
             // abandonRails also terminates CDN rails and clears the proving activation epoch
             paymentContract.abandonRails(
@@ -332,24 +329,17 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
             // Normal path: terminateService was already called.
             // Verify the payment window has elapsed and the rail is fully settled.
             require(block.number >= info.pdpEndEpoch, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
-            // A FilecoinPayV2 PDP rail is gone once ended, so only FilecoinPayV1 rails need the checks. Live FilecoinPayV2
-            // CDN rails must end first, through terminateCDNService or the payer: deleting the record would strand their
-            // lockup.
-            if (!_isV1Rail(info.pdpRailId)) {
-                require(filecoinPayV2.cdnRailsEnded(info), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
-            } else {
-                try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
-                    require(
-                        rail.settledUpTo >= rail.endEpoch,
-                        Errors.RailNotFullySettled(info.pdpRailId, rail.settledUpTo, rail.endEpoch)
-                    );
-                } catch {
-                    // Rail is finalized (zeroed out), meaning it was already fully settled
-                }
-                // Terminate CDN rails if configured, giving FilBeam a graceful settle window
-                if (info.cdnRailId != 0) {
-                    LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
-                }
+            try paymentContract.getRail(info.pdpRailId) returns (FilecoinPayV1.RailView memory rail) {
+                require(
+                    rail.settledUpTo >= rail.endEpoch,
+                    Errors.RailNotFullySettled(info.pdpRailId, rail.settledUpTo, rail.endEpoch)
+                );
+            } catch {
+                // Rail is finalized (zeroed out), meaning it was already fully settled
+            }
+            // Terminate CDN rails if configured, giving FilBeam a graceful settle window
+            if (info.cdnRailId != 0) {
+                LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
             }
             delete provingActivationEpoch[dataSetId];
         }

@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   Use FilecoinPayV2's `RailTerminated` for the close block.
   FWSS keeps `PDPPaymentTerminated` for FilecoinPayV1 only.
 - FWSS detects a direct payer exit on FilecoinPayV2 during termination, proving or deletion.
-  Deletion waits for both CDN rails to close.
+  Deletion checks the PDP and both CDN rails in a single FilecoinPayV2 script.
   FilecoinPayV2 abandonment remains unsupported.
 - FWSS builds against FilecoinPayV2 `02d13a8`.
   Reusing a FilecoinPayV2 deployment requires an `executeScript` that returns `bytes32[]`.
