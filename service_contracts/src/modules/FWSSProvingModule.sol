@@ -138,10 +138,13 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         onlyPDPVerifier
     {
         DataSetInfo storage info = dataSetInfo[dataSetId];
-        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
+        uint256 end = info.pdpEndEpoch;
+        LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, end);
 
-        // A FilecoinPayV2 rail that is gone ends the data set at this block, so _updateRateAfterRemovals skips it.
-        if (!_isV1Rail(info.pdpRailId)) filecoinPayV2.reconcileClosedPdpRail(info);
+        // At the deadline a direct exit can still leave locks to clear, but an FWSS close already cleared them.
+        if (!_isV1Rail(info.pdpRailId) && (end != block.number || LibRailsV2.hasPdpLocks(info))) {
+            filecoinPayV2.reconcileClosedPdpRail(info);
+        }
 
         uint256 activationEpoch = provingActivationEpoch[dataSetId];
         if (provingDeadlines[dataSetId] == NO_PROVING_DEADLINE) {
@@ -231,6 +234,7 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
         uint96 pending = isV1 ? info.pendingOneTimePayments : 0;
         // FilecoinPayV2 data sets pay their fees as they arise, so only removals leave the rate to update.
         if (!hadRemovals && pending == 0) return;
+        if (!isV1 && info.pdpEndEpoch == block.number) return;
 
         StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
         uint256 newRate = StoragePricing.calculateStorageRate(leafCount, terms);
@@ -245,7 +249,7 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
                 terms.tokenDecimals,
                 paymentContract
             );
-        } else if (info.pdpEndEpoch == 0 || block.number < info.pdpEndEpoch) {
+        } else {
             // The rate may already be right, set by a later piecesAdded or kept by rounding. setRate settles first and
             // reverts for a payer who is behind, which an unchanged rate must not do, as on FilecoinPayV1.
             if (LibRailsV2.rateLockup(newRate) == info.pdpRateLockup) return;

@@ -185,6 +185,11 @@ library LibRailsV2 {
         payments.executeScript(MODIFY_RAILS, script.terminateRail().build());
     }
 
+    /// @notice Whether FWSS still records either of the PDP rail's locks.
+    function hasPdpLocks(FWSSStorage.DataSetInfo storage info) internal view returns (bool) {
+        return info.lifecycleReserveBalance != 0 || info.pdpRateLockup != 0;
+    }
+
     /// @notice Clears payment state when the payer already closed the PDP rail.
     /// @dev A live rail can have zero rate and balance, but its settledUpTo is always nonzero.
     /// @param payments The FilecoinPayV2 contract instance

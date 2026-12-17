@@ -312,10 +312,7 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         if (!v1) {
             StreamState memory rail = filecoinPayV2.pdpRail(info);
             if (!rail.exists()) {
-                require(
-                    !finalize || info.lifecycleReserveBalance != 0 || info.pdpRateLockup != 0,
-                    Errors.DataSetPaymentAlreadyTerminated(dataSetId)
-                );
+                require(!finalize || LibRailsV2.hasPdpLocks(info), Errors.DataSetPaymentAlreadyTerminated(dataSetId));
                 LibRailsV2.endPdpPayment(info);
                 return;
             }

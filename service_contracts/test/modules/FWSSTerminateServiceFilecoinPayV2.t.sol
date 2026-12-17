@@ -447,6 +447,17 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _nextProvingPeriod(dataSetId, end + maxProvingPeriod, 3 * leavesPerPiece);
     }
 
+    function testNextProvingPeriodAtNoticeEndClearsLocksAfterDirectExit() public {
+        uint256 end = _giveNotice();
+        _payerEndsRail(dataSetId);
+        vm.roll(end);
+
+        _expectPdpCalls(0);
+        _nextProvingPeriod(dataSetId, end + maxProvingPeriod, 4 * leavesPerPiece);
+        assertEq(_pdpRateLockup(), 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
+    }
+
     function testNextProvingPeriodAfterNoticeEndRevertsWithoutCallingPay() public {
         uint256 end = _giveNotice();
         vm.roll(end + 1);
@@ -505,7 +516,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _scheduleRemoval();
         _terminateByConsent(dataSetId);
 
-        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 0);
+        vm.expectCall(address(filecoinPayV2), bytes(""), 0);
         _nextProvingPeriod(dataSetId, _deadline(1) - challengeWindow / 2, 3 * leavesPerPiece);
     }
 
