@@ -4,6 +4,7 @@ pragma solidity ^0.8.37;
 import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {OperatorLibrary} from "@filecoin-pay-v2/lib/Operator.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {RailId, RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {Errors} from "../../src/Errors.sol";
@@ -151,12 +152,12 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
     function _payerEndsRail(uint256 id) private {
         vm.prank(payer);
-        filecoinPayV2.terminateRail(
+        OperatorLibrary.terminateRailBy(
+            filecoinPayV2,
             address(pdpServiceWithPayments),
-            payer,
             serviceProvider,
             LibRailsV2.pdpRailNonce(id),
-            uint256(uint160(address(mockUSDFC)))
+            address(mockUSDFC)
         );
     }
 

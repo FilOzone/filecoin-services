@@ -48,8 +48,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   `dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set while either of its CDN rails is live.
 - `terminateService` by the payer alone on a FilecoinPayV2 data set ends the PDP rail at once, the same way as with consent but with the notice instead of the terminate fee.
   FWSS pays the payee the proven epochs and the notice, a month at the rail's rate that the rail already locks, returns the lifecycle reserve and unproven payment to the payer, terminates the rail and emits `PDPPaymentTerminated` and `ServiceTerminated`.
-- FWSS builds against FilecoinPayV2 `3f9983d`.
-  FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope, which FilecoinPayV2 now requires for every rail operation; the payer still authorizes FWSS with `CREATE_RAIL`.
+- FWSS builds against FilecoinPayV2 `02d13a8`.
+  Reusing a FilecoinPayV2 deployment requires an `executeScript` that returns `bytes32[]`.
+  FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope and the payer still authorizes FWSS with `CREATE_RAIL`.
+  FWSS terminates the cache-miss and CDN rails in separate scripts so a revert on one rail does not block the other.
   FilecoinPayV2 keeps 1/50 of every payout in FIL, WFIL and USDFC and 1/25 in other tokens, so the payee receives each payout less that fee, while FWSS events report the full amount.
   When the payer terminates a PDP rail on FilecoinPayV2 directly, FilecoinPayV2 skips the `settleRail` callback and pays the payee the whole rail balance, proven or not, and FWSS emits no `PDPPaymentSettled` for it.
   FilecoinPayV2's constructor now takes the WFIL and USDFC token addresses.

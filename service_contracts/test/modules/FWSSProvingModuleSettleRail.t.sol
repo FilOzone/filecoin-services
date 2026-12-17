@@ -5,6 +5,7 @@ import {Vm} from "forge-std/Test.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
+import {OperatorLibrary} from "@filecoin-pay-v2/lib/Operator.sol";
 import {CREATE_RAIL} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
 import {DISBURSE, ScriptBuilder, UNLOCK, newScript} from "@filecoin-pay-v2/lib/Script.sol";
@@ -566,7 +567,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         vm.roll(_deadline(0));
 
         vm.prank(address(pdpServiceWithPayments));
-        filecoinPayV2.modifyRate(client, payee, NONCE, token, 0);
+        OperatorLibrary.modifyRate(filecoinPayV2, client, payee, NONCE, address(mockUSDFC), 0);
 
         assertEq(
             _payeeBalance(),
@@ -593,7 +594,9 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         // the payer's terminate skips the settle callback
         vm.recordLogs();
         vm.prank(client);
-        filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
+        OperatorLibrary.terminateRailBy(
+            filecoinPayV2, address(pdpServiceWithPayments), payee, NONCE, address(mockUSDFC)
+        );
         _assertNoSettledEvent();
 
         // the payer's termination forfeits everything to the payee: the accrual and then the rail's balance
@@ -627,7 +630,9 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         // the payer's terminate skips the settle callback
         vm.recordLogs();
         vm.prank(client);
-        filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
+        OperatorLibrary.terminateRailBy(
+            filecoinPayV2, address(pdpServiceWithPayments), payee, NONCE, address(mockUSDFC)
+        );
         _assertNoSettledEvent();
 
         // the payer's termination forfeits everything to the payee: the accrual and then the rail's balance
@@ -657,7 +662,7 @@ contract FWSSProvingModuleSettleRailTest is FilecoinWarmStorageServiceFixture {
         // the callback pays the proven period and holds the open one rather than refunding it
         _expectSettled(dataSetId, railId, activationEpoch, midPeriod, provenPayment, 0, heldPayment);
         vm.prank(address(pdpServiceWithPayments));
-        filecoinPayV2.terminateRail(address(pdpServiceWithPayments), client, payee, NONCE, token);
+        OperatorLibrary.terminateRail(filecoinPayV2, client, payee, NONCE, address(mockUSDFC));
 
         // the operator's termination then returns everything left on the rail to the payer
         assertEq(_payeeBalance() - payeeBefore, afterPayV2Fee(provenPayment), "the payee gets the proven period only");
