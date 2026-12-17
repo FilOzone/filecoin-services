@@ -259,15 +259,23 @@ library LibRailsV2 {
         address filBeamBeneficiaryAddress
     ) internal {
         uint64 nonce = uint64(dataSetId);
-        uint256 tokenId = uint256(uint160(token));
-        try payments.terminateRail(address(this), payer, payee, nonce, tokenId) {} catch {}
-        try payments.terminateRail(address(this), payer, filBeamBeneficiaryAddress, nonce, tokenId) {} catch {}
+        _tryTerminateRail(payments, token, payer, payee, nonce);
+        _tryTerminateRail(payments, token, payer, filBeamBeneficiaryAddress, nonce);
+
         emit CDNServiceTerminated(
             msg.sender,
             dataSetId,
             railId(payer, payee, token, nonce),
             railId(payer, filBeamBeneficiaryAddress, token, nonce)
         );
+    }
+
+    // A single script would revert both closes if the payer already ended one rail.
+    function _tryTerminateRail(FilecoinPayV2 payments, address token, address payer, address recipient, uint64 nonce)
+        private
+    {
+        bytes memory script = newScript().setToken(token).setRail(payer, recipient, nonce).terminateRail().build();
+        try payments.executeScript(MODIFY_RAILS, script) {} catch {}
     }
 
     /// @notice Derives the id of a rail this contract operates

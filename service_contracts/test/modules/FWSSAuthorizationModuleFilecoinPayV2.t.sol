@@ -5,6 +5,7 @@ import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
+import {OperatorLibrary} from "@filecoin-pay-v2/lib/Operator.sol";
 import {CREATE_RAIL, MODIFY_RAILS, MODIFY_RAILS_U256} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {newScript} from "@filecoin-pay-v2/lib/Script.sol";
@@ -165,10 +166,10 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         uint256 pdpRailId = pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId;
 
         // Payment held by the settlement callback sits in the same available balance as the reserve
-        uint256 held = 3e18;
+        uint128 held = 3e18;
         vm.prank(address(pdpServiceWithPayments));
-        filecoinPayV2.lock(
-            payer, serviceProvider, FLAG_CALLBACK | uint64(dataSetId), uint256(uint160(address(mockUSDFC))), held
+        OperatorLibrary.lock(
+            filecoinPayV2, payer, serviceProvider, FLAG_CALLBACK | uint64(dataSetId), address(mockUSDFC), held
         );
 
         _scheduleRemovals(dataSetId, 1);
@@ -327,10 +328,10 @@ contract FWSSAuthorizationModuleFilecoinPayV2Test is FilecoinWarmStorageServiceF
         _fundV2Payer(payer, 10e18);
         uint256 dataSetId = _create(v2Terms, false);
         uint256 pdpRailId = pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId;
-        uint256 held = 3e18;
+        uint128 held = 3e18;
         vm.prank(address(pdpServiceWithPayments));
-        filecoinPayV2.lock(
-            payer, serviceProvider, FLAG_CALLBACK | uint64(dataSetId), uint256(uint160(address(mockUSDFC))), held
+        OperatorLibrary.lock(
+            filecoinPayV2, payer, serviceProvider, FLAG_CALLBACK | uint64(dataSetId), address(mockUSDFC), held
         );
 
         _addPieces(dataSetId, 1, PIECE_HEIGHT);

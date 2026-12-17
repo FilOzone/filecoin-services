@@ -7,8 +7,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
+import {OperatorLibrary} from "@filecoin-pay-v2/lib/Operator.sol";
 import {CREATE_RAIL, DEPOSIT, MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
+import {newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../../src/Errors.sol";
 import {ServiceProviderRegistryStorage} from "../../src/ServiceProviderRegistryStorage.sol";
 import {DataSetInfoView} from "../../src/lib/FWSSViewTypes.sol";
@@ -599,13 +601,23 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
     }
 
+    function _payerTerminatesRail(uint256 dataSetId, address recipient) private {
+        vm.prank(payer);
+        OperatorLibrary.terminateRailBy(
+            filecoinPayV2, address(pdpServiceWithPayments), recipient, uint64(dataSetId), address(mockUSDFC)
+        );
+    }
+
+    function _terminateRailCall(uint256 dataSetId, address recipient) private view returns (bytes memory) {
+        bytes memory script = newScript().setToken(address(mockUSDFC)).setRail(payer, recipient, uint64(dataSetId))
+            .terminateRail().build();
+        return abi.encodeWithSignature("executeScript(uint256,bytes)", MODIFY_RAILS, script);
+    }
+
     function testTopUpCDNRevertsOnTerminatedFilecoinPayV2Rail() public {
         (uint256 dataSetId,) = _createCdnDataSet();
-        uint256 token = uint256(uint160(address(mockUSDFC)));
-        address fwss = address(pdpServiceWithPayments);
 
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, filBeamBeneficiary, uint64(dataSetId), token);
+        _payerTerminatesRail(dataSetId, filBeamBeneficiary);
         vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(dataSetId, 1000, 0);
@@ -615,8 +627,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
         uint256 otherDataSetId = _create(serviceProvider, _payload(1, true));
         uint256 otherCdnRailId = pdpServiceWithPayments.getDataSet(otherDataSetId).cdnRailId;
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(otherDataSetId), token);
+        _payerTerminatesRail(otherDataSetId, serviceProvider);
         vm.expectRevert(FilecoinPayV2.RailNotCreated.selector);
         vm.prank(payer);
         pdpServiceWithPayments.topUpCDNPaymentRails(otherDataSetId, 0, 1000);
@@ -632,12 +643,8 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
     function testTopUpCDNLocksLiveRailBesideTerminatedFilecoinPayV2Rail() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
-        uint256 token = uint256(uint160(address(mockUSDFC)));
 
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(
-            address(pdpServiceWithPayments), payer, filBeamBeneficiary, uint64(dataSetId), token
-        );
+        _payerTerminatesRail(dataSetId, filBeamBeneficiary);
         uint256 payerBalanceBefore = _usdfcBalance();
 
         // FilecoinPayV2 checks only the rails the script locks on
@@ -664,24 +671,14 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
     function testTerminateCDNServiceTerminatesBothRailsOnFilecoinPayV2() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
-        uint256 token = uint256(uint160(address(mockUSDFC)));
-        address fwss = address(pdpServiceWithPayments);
         assertNotEq(_withCDNValue(dataSetId), bytes32(0), "withCDN value stored");
         vm.roll(block.number + 10);
         uint256 payerBalanceBefore = _usdfcBalance();
         uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
         uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
 
-        vm.expectCall(
-            address(filecoinPayV2),
-            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, serviceProvider, uint64(dataSetId), token)),
-            1
-        );
-        vm.expectCall(
-            address(filecoinPayV2),
-            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, filBeamBeneficiary, uint64(dataSetId), token)),
-            1
-        );
+        vm.expectCall(address(filecoinPayV2), _terminateRailCall(dataSetId, serviceProvider), 1);
+        vm.expectCall(address(filecoinPayV2), _terminateRailCall(dataSetId, filBeamBeneficiary), 1);
         vm.expectCall(address(payments), abi.encodePacked(payments.terminateRail.selector), 0);
         vm.expectEmit(address(pdpServiceWithPayments));
         emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
@@ -711,20 +708,13 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
     function testTerminateCDNServiceSkipsCacheMissRailThePayerTerminated() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
-        uint256 token = uint256(uint160(address(mockUSDFC)));
-        address fwss = address(pdpServiceWithPayments);
 
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(dataSetId), token);
+        _payerTerminatesRail(dataSetId, serviceProvider);
         uint256 payerBalanceBefore = _usdfcBalance();
         uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
         uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
 
-        vm.expectCall(
-            address(filecoinPayV2),
-            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, filBeamBeneficiary, uint64(dataSetId), token)),
-            1
-        );
+        vm.expectCall(address(filecoinPayV2), _terminateRailCall(dataSetId, filBeamBeneficiary), 1);
         vm.expectEmit(address(pdpServiceWithPayments));
         emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
         vm.prank(filBeamController);
@@ -739,20 +729,13 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
     function testTerminateCDNServiceSkipsCdnRailThePayerTerminated() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
-        uint256 token = uint256(uint160(address(mockUSDFC)));
-        address fwss = address(pdpServiceWithPayments);
 
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, filBeamBeneficiary, uint64(dataSetId), token);
+        _payerTerminatesRail(dataSetId, filBeamBeneficiary);
         uint256 payerBalanceBefore = _usdfcBalance();
         uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
         uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
 
-        vm.expectCall(
-            address(filecoinPayV2),
-            abi.encodeCall(filecoinPayV2.terminateRail, (fwss, payer, serviceProvider, uint64(dataSetId), token)),
-            1
-        );
+        vm.expectCall(address(filecoinPayV2), _terminateRailCall(dataSetId, serviceProvider), 1);
         vm.expectEmit(address(pdpServiceWithPayments));
         emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
         vm.prank(filBeamController);
@@ -771,12 +754,8 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
 
     function testTerminateCDNServiceSucceedsWhenPayerTerminatedBothRails() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
-        uint256 token = uint256(uint160(address(mockUSDFC)));
-        address fwss = address(pdpServiceWithPayments);
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, serviceProvider, uint64(dataSetId), token);
-        vm.prank(payer);
-        filecoinPayV2.terminateRail(fwss, payer, filBeamBeneficiary, uint64(dataSetId), token);
+        _payerTerminatesRail(dataSetId, serviceProvider);
+        _payerTerminatesRail(dataSetId, filBeamBeneficiary);
 
         vm.expectEmit(address(pdpServiceWithPayments));
         emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
@@ -784,6 +763,21 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         pdpServiceWithPayments.terminateCDNService(dataSetId);
 
         _assertCDNMetadataRemoved(dataSetId);
+    }
+
+    function testTerminateCDNServiceStillClosesCdnWhenCacheMissCallReverts() public {
+        (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        vm.mockCallRevert(
+            address(filecoinPayV2),
+            _terminateRailCall(dataSetId, serviceProvider),
+            abi.encodeWithSelector(FilecoinPayV2.Behind.selector)
+        );
+
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+
+        assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
+        assertEq(filecoinPayV2.extsload(bytes32(info.cdnRailId)), bytes32(0));
     }
 
     function testTerminateCDNServiceRevertsWithoutCDNOnFilecoinPayV2() public {
