@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 pragma solidity ^0.8.37;
 
+import {Vm} from "forge-std/Test.sol";
 import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
@@ -21,7 +22,6 @@ import {DATA_SET_INFO_SLOT} from "../../src/lib/FilecoinWarmStorageServiceLayout
 import {LibRailsV2} from "../../src/lib/LibRailsV2.sol";
 import {PAY_VERSION_FILECOIN_PAY_V2, StorageTerms} from "../../src/lib/StorageTerms.sol";
 import {FWSSAuthorizationModule} from "../../src/modules/FWSSAuthorizationModule.sol";
-import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
 import {FWSSFilBeamModule} from "../../src/modules/FWSSFilBeamModule.sol";
 import {FWSSProvingModule} from "../../src/modules/FWSSProvingModule.sol";
 import {FWSSStorageTermsModule} from "../../src/modules/FWSSStorageTermsModule.sol";
@@ -199,6 +199,41 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         return _balance(vm.computeCreateAddress(address(filecoinPayV2), 1));
     }
 
+    function _expectPdpCalls(uint64 scripts) private {
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(IExtsload.extsload.selector), 1);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), scripts);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(bytes)"), 0);
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(FilecoinPayV2.settleRail.selector), 0);
+        vm.recordLogs();
+    }
+
+    function _assertNoV1TerminationEvent() private view {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertNotEq(logs[i].topics[0], FWSSProvingModule.PDPPaymentTerminated.selector);
+        }
+    }
+
+    function testImmediateCloseCallsPayOnceAfterReadingTheRail() public {
+        _startAndProveFirstPeriod();
+        _expectPdpCalls(1);
+        _terminateByConsent(dataSetId);
+        _assertNoV1TerminationEvent();
+    }
+
+    function testPayerExitCallsPayOnceAfterReadingTheRail() public {
+        _expectPdpCalls(1);
+        _payerTerminatesService();
+        _assertNoV1TerminationEvent();
+    }
+
+    function testDirectExitOnlyReadsTheMissingRail() public {
+        _payerEndsRail(dataSetId);
+        _expectPdpCalls(0);
+        _payerTerminatesService();
+        _assertNoV1TerminationEvent();
+    }
+
     function testConsentPaysProvenEpochsAndFeeAndRefundsTheRest() public {
         uint256 rate = _rateForLeaves(4 * leavesPerPiece);
         assertGt(_pdpRateLockup(), 0, "adding pieces locked the rate");
@@ -206,8 +241,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         // the open period is not proven yet, so its payment goes back to the payer
         vm.roll(_deadline(0) + 100);
 
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
         vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
         emit FWSSAuthorizationModule.ServiceTerminated(payer, dataSetId, pdpRailId, 0, 0);
         _terminateByConsent(dataSetId);
@@ -237,7 +270,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(_balance(payer), FUNDED - FEES - TERMINATE_FEE);
     }
 
-    function testConsentPaysNothingForEpochsThePayerDidNotFund() public {
+    function testConsentPaysDebtFromTheRateLockAfterTheFee() public {
         vm.startPrank(payer);
         filecoinPayV2.withdraw(address(mockUSDFC), _balance(payer));
         vm.stopPrank();
@@ -246,12 +279,9 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         _terminateByConsent(dataSetId);
 
-        assertEq(
-            _balance(serviceProvider),
-            _feesReceived() + afterPayV2Fee(TERMINATE_FEE),
-            "unfunded epochs are not paid from the lock"
-        );
-        assertEq(_balance(payer), locked - TERMINATE_FEE, "payer gets the lock back");
+        uint256 debt = _rateForLeaves(4 * leavesPerPiece) * 100;
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE) + afterPayV2Fee(debt));
+        assertEq(_balance(payer), locked - TERMINATE_FEE - debt);
     }
 
     function testServiceProviderAloneReverts() public {
@@ -321,20 +351,31 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
     }
 
-    function testConsentRefundsWhatTheCloseWouldHoldWhenTheUnlockLetsSettlementAdvance() public {
+    function testConsentCapsDebtAtTheRemainingLock() public {
         _startProving();
-        vm.roll(createdAt + 100);
-        _settle();
         uint256 withdrawn = _withdrawAll();
-        // The unlocked rate lockup funds settlement into the open period 30, short of this block, so terminateRail
-        // finds epochs owed. Whatever the callback held there it would pay out as debt.
-        vm.roll(_deadline(29) + 300);
+        uint256 rateLock = _pdpRateLockup();
+        vm.roll(createdAt + DEFAULT_LOCKUP_PERIOD + 1);
 
         _terminateByConsent(dataSetId);
 
-        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE), "no unproven epoch is paid");
-        assertEq(_balance(payer) + withdrawn, FUNDED - FEES - TERMINATE_FEE, "payer gets every unproven epoch back");
-        assertEq(_rail().available, 0, "rail emptied");
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE) + afterPayV2Fee(rateLock));
+        assertEq(_balance(payer), 0);
+        assertEq(withdrawn + _balance(serviceProvider) + _auctionBalance(), FUNDED);
+    }
+
+    function testPartialFundingRefundsUnprovenAccrualAndPaysOnlyTheShortfallFromTheLock() public {
+        _startProving();
+        uint256 rate = _rateForLeaves(4 * leavesPerPiece);
+        uint256 withdrawn = _balance(payer) - 70 * rate;
+        vm.prank(payer);
+        filecoinPayV2.withdraw(address(mockUSDFC), withdrawn);
+        vm.roll(createdAt + 100);
+
+        _terminateByConsent(dataSetId);
+
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(TERMINATE_FEE) + afterPayV2Fee(30 * rate));
+        assertEq(withdrawn + _balance(payer), FUNDED - FEES - TERMINATE_FEE - 30 * rate);
     }
 
     function testConsentPaysHeldPaymentWhosePeriodIsProvenWhenSettlementCannotAdvance() public {
@@ -396,8 +437,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(_pdpRateLockup(), rateLockup);
         vm.roll(vm.getBlockNumber() + 10);
 
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
         vm.prank(payer);
         pdpServiceWithPayments.terminateService(dataSetId, "");
 
@@ -416,8 +455,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _payerEndsRail(dataSetId);
         uint256 payeeBalance = _balance(serviceProvider);
 
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSProvingModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
         _prove(dataSetId);
 
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
@@ -434,8 +471,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _payerEndsRail(dataSetId);
 
         vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 0);
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSProvingModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
         _nextProvingPeriod(dataSetId, _deadline(1) - challengeWindow / 2, 3 * leavesPerPiece);
 
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
@@ -444,8 +479,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
     function testDeleteRecordsARailThePayerEndedAndClearsTheDataSet() public {
         _payerEndsRail(dataSetId);
 
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSDataSetModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
 
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, 0);
@@ -467,29 +500,23 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _addPieces(dataSetId, 1);
     }
 
-    function testConsentPaysProvenHeldPaymentAndRefundsTheRestWhenTheUnlockLetsSettlementAdvance() public {
+    function testConsentPaysProvenHeldOnceBeforeSettlingNewEpochs() public {
         uint256 rate = _rateForLeaves(4 * leavesPerPiece);
         _startProving();
         vm.roll(_deadline(0) - challengeWindow / 2);
         _settle();
         uint256 held = (vm.getBlockNumber() - createdAt) * rate;
         _prove(dataSetId);
-        uint256 withdrawn = _withdrawAll();
-        // The close settles no epoch, so it resolves the held payment of the proven period 0 itself. The unlock then
-        // funds settlement through period 0, the faulted periods 1-4 and the open period 5.
-        vm.roll(_deadline(5));
+        vm.roll(_deadline(1));
 
         _terminateByConsent(dataSetId);
 
-        uint256 earned = (_deadline(0) - createdAt) * rate;
-        // the close disburses the fee with the held payment, and the settlement after the unlock pays the rest of period 0
+        uint256 earned = maxProvingPeriod * rate;
         assertEq(
             _balance(serviceProvider),
-            _feesReceived() + afterPayV2Fee(TERMINATE_FEE + held) + afterPayV2Fee(earned - held),
-            "payee gets only the proven period"
+            _feesReceived() + afterPayV2Fee(TERMINATE_FEE + held) + afterPayV2Fee(earned - held)
         );
-        assertEq(_balance(payer) + withdrawn, FUNDED - FEES - TERMINATE_FEE - earned, "payer gets the rest back");
-        assertEq(_rail().available, 0, "rail emptied");
+        assertEq(_balance(payer), FUNDED - FEES - TERMINATE_FEE - earned);
     }
 
     function testRemovalAfterThePayerEndedTheRailReverts() public {
@@ -508,8 +535,6 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         // the open period is not proven yet, so its payment goes back to the payer
         vm.roll(_deadline(0) + 100);
 
-        vm.expectEmit(true, false, false, true, address(pdpServiceWithPayments));
-        emit FWSSAuthorizationModule.PDPPaymentTerminated(dataSetId, vm.getBlockNumber(), pdpRailId);
         vm.expectEmit(true, true, false, true, address(pdpServiceWithPayments));
         emit FWSSAuthorizationModule.ServiceTerminated(payer, dataSetId, pdpRailId, 0, 0);
         _payerTerminatesService();
@@ -548,7 +573,7 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(_balance(payer), FUNDED - FEES - notice, "payer gets the reserve and the held payment back");
     }
 
-    function testPayerAloneBehindPaysTheNoticeButNoUnfundedEpoch() public {
+    function testPayerAloneBehindPaysNoticeThenDebtFromReserve() public {
         uint256 notice = _pdpRateLockup();
         assertEq(notice, _rateForLeaves(4 * leavesPerPiece) * DEFAULT_LOCKUP_PERIOD, "notice is a month at the rate");
         uint256 withdrawn = _withdrawAll();
@@ -557,12 +582,9 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
         _payerTerminatesService();
 
-        assertEq(
-            _balance(serviceProvider),
-            _feesReceived() + afterPayV2Fee(notice),
-            "unfunded epochs are not paid from the lock"
-        );
-        assertEq(_balance(payer), locked - notice, "payer gets the reserve back");
+        uint256 debt = 100 * _rateForLeaves(4 * leavesPerPiece);
+        assertEq(_balance(serviceProvider), _feesReceived() + afterPayV2Fee(notice) + afterPayV2Fee(debt));
+        assertEq(_balance(payer), locked - notice - debt);
         assertEq(_balance(payer) + withdrawn + _balance(serviceProvider) + _auctionBalance(), FUNDED);
     }
 

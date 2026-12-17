@@ -111,8 +111,6 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         uint256 indexed dataSetId, address indexed oldServiceProvider, address indexed newServiceProvider
     );
 
-    event PDPPaymentTerminated(uint256 indexed dataSetId, uint256 endEpoch, uint256 pdpRailId);
-
     event DataSetCreated(
         uint256 indexed dataSetId,
         uint256 indexed providerId,
@@ -319,9 +317,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         uint256 activation = provingActivationEpoch[dataSetId];
 
         // The payer may have ended a FilecoinPayV2 rail directly; the data set then ends at this block.
-        if (!_isV1Rail(info.pdpRailId) && filecoinPayV2.reconcileClosedPdpRail(info)) {
-            emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
-        }
+        if (!_isV1Rail(info.pdpRailId)) filecoinPayV2.reconcileClosedPdpRail(info);
 
         if (info.pdpEndEpoch == 0) {
             // Abandonment path: rail was never terminated via terminateService.

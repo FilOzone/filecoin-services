@@ -93,7 +93,7 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
             require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
 
             // The proof succeeds so the repair persists, and earns nothing on a rail that is gone.
-            if (_reconcileClosedPdpRail(dataSetId, info)) return;
+            if (filecoinPayV2.reconcileClosedPdpRail(info)) return;
         }
 
         if (provenThisPeriod[dataSetId]) {
@@ -136,7 +136,7 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
     {
         DataSetInfo storage info = dataSetInfo[dataSetId];
         // A FilecoinPayV2 rail that is gone ends the data set at this block, so _updateRateAfterRemovals skips it.
-        if (!_isV1Rail(info.pdpRailId)) _reconcileClosedPdpRail(dataSetId, info);
+        if (!_isV1Rail(info.pdpRailId)) filecoinPayV2.reconcileClosedPdpRail(info);
         LibServiceLifecycleGuards.requirePaymentNotBeyondEndEpoch(dataSetId, info.pdpEndEpoch);
 
         uint256 activationEpoch = provingActivationEpoch[dataSetId];
@@ -411,14 +411,6 @@ contract FWSSProvingModule is IValidator, IRailV2, FWSSStorage, FWSSOwnable, FWS
             return (0, amount, 0);
         }
         return (0, 0, amount);
-    }
-
-    /// @dev Marks a FilecoinPayV2 data set ended when its PDP rail is gone, as after the payer terminated it
-    function _reconcileClosedPdpRail(uint256 dataSetId, DataSetInfo storage info) private returns (bool) {
-        if (!filecoinPayV2.reconcileClosedPdpRail(info)) return false;
-
-        emit PDPPaymentTerminated(dataSetId, block.number, info.pdpRailId);
-        return true;
     }
 
     /// @dev Builds the settlement script last: the builder appends at the free memory pointer, so nothing may allocate
