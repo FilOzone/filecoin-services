@@ -35,7 +35,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   The rate change settles the rail first, so the `settleRail` callback arbitrates the epochs since the last settlement at the old rate.
   When the rail already has that rate, set by a later `piecesAdded` or kept by rounding, `nextProvingPeriod` leaves the rail alone, so a payer who is behind does not block proving.
 - FWSS builds against FilecoinPayV2 `02d13a8`.
-  Reusing a FilecoinPayV2 deployment requires an `executeScript` that returns `bytes32[]`.
   FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope and the payer still authorizes FWSS with `CREATE_RAIL`.
   FWSS terminates the cache-miss and CDN rails in separate scripts so a revert on one rail does not block the other.
   FilecoinPayV2 keeps 1/50 of every payout in FIL, WFIL and USDFC and 1/25 in other tokens, so the payee receives each payout less that fee, while FWSS events report the full amount.
