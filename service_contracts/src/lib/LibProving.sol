@@ -44,4 +44,32 @@ library LibProving {
     {
         return activationEpoch + (periodId + 1) * maxProvingPeriod;
     }
+
+    /// @notice Reports whether a data set proved a proving period
+    /// @param provenPeriods The data set's proven-period bitmap, one bit per period
+    /// @param periodId The proving period to check
+    /// @return True when the period has a valid proof
+    function isPeriodProven(mapping(uint256 => uint256) storage provenPeriods, uint256 periodId)
+        internal
+        view
+        returns (bool)
+    {
+        return provenPeriods[periodId >> 8] & (1 << (periodId & 255)) != 0;
+    }
+
+    /// @notice Reports whether the proving period that contains an epoch has a valid proof
+    /// @param provenPeriods The data set's proven-period bitmap, one bit per period
+    /// @param activationEpoch The data set's proving activation epoch
+    /// @param epoch The epoch to check; epochs up to activation belong to no period
+    /// @param provingPeriodLength The proving period length in epochs
+    /// @return True when the epoch lies in a proven period
+    function isEpochProven(
+        mapping(uint256 => uint256) storage provenPeriods,
+        uint256 activationEpoch,
+        uint256 epoch,
+        uint256 provingPeriodLength
+    ) internal view returns (bool) {
+        if (activationEpoch == 0 || epoch <= activationEpoch) return false;
+        return isPeriodProven(provenPeriods, provingPeriodForEpoch(activationEpoch, epoch, provingPeriodLength));
+    }
 }

@@ -296,8 +296,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
     /**
      * @notice Handles data set deletion after voluntary termination or via the abandonment path.
      * @dev Called by the PDPVerifier contract when a data set is deleted.
-     *      When pdpEndEpoch == 0 the rail was never terminated via terminateService; FWSS verifies
-     *      30-day inactivity and performs inline teardown so a keeper needs only one transaction.
+     *      FilecoinPayV2 requires all rails to be closed. FilecoinPayV1 also allows inline teardown after inactivity.
      * @param dataSetId The ID of the data set being deleted
      */
     function dataSetDeleted(
@@ -316,9 +315,11 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Cache before either branch clears it — needed to bound the provenPeriods loop below.
         uint256 activation = provingActivationEpoch[dataSetId];
 
-        if (info.pdpEndEpoch == 0) {
-            // Abandonment path: rail was never terminated via terminateService.
-            // SP forfeits pending op-fees; lifecycle reserve returns to the payer.
+        if (!_isV1Rail(info.pdpRailId)) {
+            filecoinPayV2.requireRailsClosed(dataSetId, info);
+            delete provingActivationEpoch[dataSetId];
+        } else if (info.pdpEndEpoch == 0) {
+            // FilecoinPayV1 abandonment forfeits pending fees and returns the reserve.
             _verifyInactivity(dataSetId);
             // abandonRails also terminates CDN rails and clears the proving activation epoch
             paymentContract.abandonRails(
@@ -359,7 +360,8 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Clean up proving-related state
         delete provingDeadlines[dataSetId];
         delete provenThisPeriod[dataSetId];
-        if (activation != 0) {
+        // The activation block precedes period zero and has no proof bitmap to clear.
+        if (activation != 0 && block.number > activation) {
             uint256 lastPeriod = LibProving.provingPeriodForEpoch(activation, block.number, maxProvingPeriod);
             uint256 lastSlot = lastPeriod >> 8;
             for (uint256 slot = 0; slot <= lastSlot; slot++) {

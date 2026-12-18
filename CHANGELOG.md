@@ -13,7 +13,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   In the same script FWSS locks the terminate fee and the CDN lockups on the new rails and pays the creation fee to the payee, and FilecoinPayV2 reverts the script when the balance is short.
   The stored rail IDs are FilecoinPayV2 rail hashes.
   Record zero and terms registered before the field existed read `0`, so their data sets stay on FilecoinPayV1 as before.
-  The other data set callbacks still act on FilecoinPayV1 rails, so FilecoinPayV2 data sets do not yet work end to end.
 - The FWSS ABI adds `DataSetIdTooLarge` and `UnsupportedPayVersion`.
 
 ### Changed
@@ -34,6 +33,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - After piece removals, `nextProvingPeriod` on a FilecoinPayV2 data set sets its PDP rail rate on FilecoinPayV2 for the remaining leaf count and unlocks the lock difference, instead of calling FilecoinPayV1 and reverting.
   The rate change settles the rail first, so the `settleRail` callback arbitrates the epochs since the last settlement at the old rate.
   When the rail already has that rate, set by a later `piecesAdded` or kept by rounding, `nextProvingPeriod` leaves the rail alone, so a payer who is behind does not block proving.
+- On FilecoinPayV2, `terminateService` closes the PDP rail immediately with payer consent or when the payer leaves alone.
+  FWSS pays the termination fee with consent or the 30-day rate lock when the payer leaves alone.
+  One script releases earlier held payment according to proofs and terminates the rail.
+  FilecoinPayV2 settles funded epochs, pays any outstanding debt from the remaining lock and refunds the rest.
+  Debt can consume the lifecycle reserve after the notice payment.
+  Use FilecoinPayV2's `RailTerminated` for the close block.
+  FWSS keeps `PDPPaymentTerminated` for FilecoinPayV1 only.
+- A provider calling `terminateService` alone on FilecoinPayV2 starts 30 days of notice.
+  The provider can prove until the deadline and the payer can leave early without a notice charge.
+  Anyone can call `terminateService` with empty extra data at or after the deadline to close the PDP rail.
+  The callback refunds funded accrual past the deadline, but FilecoinPayV2 can still pay debt through the actual close block.
+  Deletion waits for the PDP rail to close.
+- FWSS detects a direct payer exit on FilecoinPayV2 during termination, proving or deletion.
+  Deletion checks the PDP and both CDN rails in a single FilecoinPayV2 script.
+  FilecoinPayV2 abandonment remains unsupported.
+- FWSS skips the empty proof bitmap when deleting a data set in the block that activated proving.
 - FWSS builds against FilecoinPayV2 `02d13a8`.
   FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope and the payer still authorizes FWSS with `CREATE_RAIL`.
   FWSS terminates the cache-miss and CDN rails in separate scripts so a revert on one rail does not block the other.

@@ -2,11 +2,14 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IExtsload} from "@filecoin-pay-v2/interfaces/IExtsload.sol";
 import {MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
-import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream} from "@filecoin-pay-v2/lib/RailId.sol";
+import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../Errors.sol";
 import {RailRateUpdated, CDNServiceTerminated} from "./LibRails.sol";
+import {PAY_VERSION_FILECOIN_PAY_V2} from "./StorageTerms.sol";
+import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
     CREATE_DATA_SET_FEE,
@@ -27,6 +30,7 @@ event CDNPaymentRailsToppedUpV2(uint256 indexed dataSetId, uint256 cdnAmountAdde
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
 library LibRailsV2 {
     using RailIdLibrary for Stream;
+    using RailIdLibrary for StreamState;
 
     error DataSetIdTooLarge(uint256 dataSetId);
     error RateTooLarge(uint256 rate);
@@ -154,6 +158,83 @@ library LibRailsV2 {
         info.pdpRateLockup = newLockup;
 
         emit RailRateUpdated(dataSetId, info.pdpRailId, newRate);
+    }
+
+    /// @notice Reads the PDP rail once for both direct payer exit detection and settlement.
+    function pdpRail(FilecoinPayV2 payments, FWSSStorage.DataSetInfo storage info)
+        internal
+        view
+        returns (StreamState memory)
+    {
+        return RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(info.pdpRailId));
+    }
+
+    /// @notice Releases earlier held payment and charges the fee or notice before Pay settles and closes the rail.
+    /// @dev TERMINATERAIL pays outstanding debt from the remaining lock and refunds the rest.
+    function closePdpRail(
+        FilecoinPayV2 payments,
+        uint256 dataSetId,
+        FWSSStorage.DataSetInfo storage info,
+        uint256 payout,
+        uint256 refund
+    ) internal {
+        address token = LibStorageTerms.getRecord(info.storageTermsId).token;
+        ScriptBuilder script = newScript().setToken(token).setRail(info.payer, info.payee, pdpRailNonce(dataSetId));
+        if (payout != 0) script = script.disburse(uint128(payout));
+        if (refund != 0) script = script.unlock(uint128(refund));
+        payments.executeScript(MODIFY_RAILS, script.terminateRail().build());
+    }
+
+    /// @notice Whether FWSS still records either of the PDP rail's locks.
+    function hasPdpLocks(FWSSStorage.DataSetInfo storage info) internal view returns (bool) {
+        return info.lifecycleReserveBalance != 0 || info.pdpRateLockup != 0;
+    }
+
+    /// @notice Clears payment state when the payer already closed the PDP rail.
+    /// @dev A live rail can have zero rate and balance, but its settledUpTo is always nonzero.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param info The data set's record, for a FilecoinPayV2 PDP rail
+    /// @return True when the rail was gone and the record now shows the data set ended
+    function reconcileClosedPdpRail(FilecoinPayV2 payments, FWSSStorage.DataSetInfo storage info)
+        internal
+        returns (bool)
+    {
+        if (pdpRail(payments, info).exists()) return false;
+
+        endPdpPayment(info);
+        return true;
+    }
+
+    /// @notice Checks all rails before deletion, including a PDP rail whose notice has elapsed.
+    function requireRailsClosed(FilecoinPayV2 payments, uint256 dataSetId, FWSSStorage.DataSetInfo storage info)
+        internal
+    {
+        bool hasCDN = info.cdnRailId != 0;
+        ScriptBuilder script = newScript().extsload(bytes32(info.pdpRailId));
+        if (hasCDN) script = script.extsload(bytes32(info.cdnRailId)).extsload(bytes32(info.cacheMissRailId));
+        bytes32[] memory rails = payments.executeScript(MODIFY_RAILS, script.build());
+
+        // Pay deletes the entire stream word on termination. An active rail always has a nonzero settled epoch.
+        bool pdpClosed = rails[0] == bytes32(0);
+        require(pdpClosed || info.pdpEndEpoch != 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
+        require(pdpClosed, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
+        require(
+            !hasCDN || (rails[1] == bytes32(0) && rails[2] == bytes32(0)),
+            Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
+        );
+    }
+
+    /// @notice Clears the local locks after the PDP rail has closed.
+    /// @param info The data set's record
+    function endPdpPayment(FWSSStorage.DataSetInfo storage info) internal {
+        info.lifecycleReserveBalance = 0;
+        info.pdpRateLockup = 0;
+        recordPdpEnd(info);
+    }
+
+    /// @notice An early exit shortens a notice, but a late close never extends it.
+    function recordPdpEnd(FWSSStorage.DataSetInfo storage info) internal {
+        if (info.pdpEndEpoch == 0 || info.pdpEndEpoch > block.number) info.pdpEndEpoch = block.number;
     }
 
     /// @notice The lock that backs a PDP rail's rate: DEFAULT_LOCKUP_PERIOD epochs of payment, as FilecoinPayV1 keeps
