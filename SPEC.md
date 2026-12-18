@@ -349,6 +349,18 @@ FWSS rejects new pieces, scheduled removals and proofs once it records the end.
 `dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set while either of its CDN rails is live, so their lockup is not stranded; `terminateCDNService` or the payer ends them first.
 The abandonment path of `dataSetDeleted` reverts with `UnsupportedPayVersion` until it supports FilecoinPayV2.
 
+### Batched detection of closed FilecoinPayV2 PDP rails
+
+Anyone can call `sweepTerminatedRails(uint256[] dataSetIds)` to record direct payer exits without waiting for a proof or a request from either party.
+Pass data set IDs in nondecreasing order.
+A decreasing ID reverts the batch.
+FWSS skips duplicates, unknown or deleted data sets, FilecoinPayV1 rails and records whose end has arrived with both locks already clear.
+It reads the remaining PDP rails in one FilecoinPayV2 script and skips the call if none remain.
+For each missing rail, FWSS clears the lifecycle reserve and rate lockup and sets `pdpEndEpoch` to the detection block or an earlier scheduled end.
+Use FilecoinPayV2's `RailTerminated` for the actual close block.
+The sweep makes no payments, leaves CDN rails and data sets intact, and never closes a live rail, even after the notice deadline.
+Call `terminateService` separately to finalize an expired notice.
+
 ### Dataset Deletion Requirements
 
 **FilecoinPayV2 data sets**

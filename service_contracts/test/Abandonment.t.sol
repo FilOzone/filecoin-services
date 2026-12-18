@@ -3,13 +3,19 @@ pragma solidity ^0.8.13;
 
 import {MockFVMTest} from "@fvm-solidity/mocks/MockFVMTest.sol";
 import {MyERC1967Proxy} from "@pdp/ERC1967Proxy.sol";
+import {MerkleVerify} from "@pdp/Proofs.sol";
+import {IPDPTypes} from "@pdp/interfaces/IPDPTypes.sol";
+import {OperatorLibrary} from "@filecoin-pay-v2/lib/Operator.sol";
+import {CREATE_RAIL} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {LibRailsV2} from "../src/lib/LibRailsV2.sol";
+import {StorageTerms, PAY_VERSION_FILECOIN_PAY_V2} from "../src/lib/StorageTerms.sol";
 import {PDPVerifier} from "@pdp/PDPVerifier.sol";
 import {Cids} from "@pdp/Cids.sol";
 import {SessionKeyRegistry} from "@session-key-registry/SessionKeyRegistry.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {IFilecoinWarmStorageService} from "../src/interfaces/IFilecoinWarmStorageService.sol";
-import {PDP_INACTIVITY_WINDOW} from "../src/lib/FWSSConstants.sol";
+import {PDP_INACTIVITY_WINDOW, CHALLENGES_PER_PROOF} from "../src/lib/FWSSConstants.sol";
 import {DataSetInfoView} from "../src/lib/FWSSViewTypes.sol";
 import {FWSSDeployer} from "../script/lib/FWSSDeployer.sol";
 import {
@@ -22,7 +28,12 @@ import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {Errors as PaymentsErrors} from "@fws-payments/Errors.sol";
-import {DEFAULT_LOCKUP_PERIOD, EPOCHS_PER_DAY, LIFECYCLE_RESERVE_TARGET} from "../src/lib/PriceListUSDFC.sol";
+import {
+    STORAGE_PRICE_PER_TIB_PER_MONTH,
+    DEFAULT_LOCKUP_PERIOD,
+    EPOCHS_PER_DAY,
+    LIFECYCLE_RESERVE_TARGET
+} from "../src/lib/PriceListUSDFC.sol";
 import {Errors} from "../src/Errors.sol";
 import {MockERC20} from "./mocks/SharedMocks.sol";
 import {CDNServiceTerminated, DataSetAbandoned} from "../src/lib/LibRails.sol";
@@ -182,6 +193,108 @@ contract AbandonmentTest is MockFVMTest, FWSSDeployer {
         _makeSignaturePass(client);
         vm.prank(sp);
         dataSetId = pdpVerifier.createDataSet{value: CLEANUP_DEPOSIT}(address(fwss), extraData);
+    }
+
+    function _prepareDirectExit() private returns (uint256 id) {
+        bytes32 terms = fwss.registerStorageTerms(
+            StorageTerms({
+                token: address(usdfc),
+                tokenDecimals: 18,
+                salt: bytes32(0),
+                pricePerTiBPerMonth: uint96(STORAGE_PRICE_PER_TIB_PER_MONTH),
+                payVersion: PAY_VERSION_FILECOIN_PAY_V2
+            })
+        );
+        vm.startPrank(client);
+        usdfc.approve(address(filecoinPayV2), 100e18);
+        filecoinPayV2.deposit(address(usdfc), 100e18);
+        filecoinPayV2.authorize(address(fwss), CREATE_RAIL);
+        vm.stopPrank();
+
+        _makeSignaturePass(client);
+        bytes memory extraData = abi.encode(client, uint256(0), new string[](0), new string[](0), FAKE_SIG, terms);
+        vm.startPrank(sp);
+        id = pdpVerifier.createDataSet{value: CLEANUP_DEPOSIT}(address(fwss), extraData);
+        Cids.Cid[] memory pieces = new Cids.Cid[](1);
+        pieces[0] = Cids.CommPv2FromDigest(0, 5, MerkleVerify.zeroRoot(5));
+        string[][] memory metadata = new string[][](1);
+        pdpVerifier.addPieces(id, address(0), pieces, abi.encode(uint256(1), metadata, metadata, FAKE_SIG));
+        uint256 challenge = vm.getBlockNumber() + 2880 - 5;
+        pdpVerifier.nextProvingPeriod(id, challenge, "");
+        vm.stopPrank();
+
+        vm.roll(challenge);
+        vm.fee(1);
+        RANDOMNESS_PRECOMPILE.mockBeaconRandomness(challenge, challenge);
+        vm.prank(client);
+        OperatorLibrary.terminateRailBy(filecoinPayV2, address(fwss), sp, LibRailsV2.pdpRailNonce(id), address(usdfc));
+    }
+
+    function _zeroPieceProofs() private pure returns (IPDPTypes.Proof[] memory proofs) {
+        // Every leaf of the piece is zero, so all challenge positions share the same sibling path.
+        bytes32[] memory siblings = new bytes32[](5);
+        for (uint256 i; i < siblings.length; ++i) {
+            siblings[i] = MerkleVerify.zeroRoot(i);
+        }
+        proofs = new IPDPTypes.Proof[](CHALLENGES_PER_PROOF);
+        for (uint256 i; i < proofs.length; ++i) {
+            proofs[i] = IPDPTypes.Proof({leaf: bytes32(0), proof: siblings});
+        }
+    }
+
+    function _sweep(uint256 id) private {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        vm.prank(keeper);
+        fwss.sweepTerminatedRails(ids);
+    }
+
+    function testSweepBeforeProofRejectsProofWithoutUpdatingActivity() public {
+        uint256 id = _prepareDirectExit();
+        uint256 activity = pdpVerifier.getDataSetLastProvenEpoch(id);
+        _sweep(id);
+
+        // The FVM burn mock uses vm.deal, which survives a reverted proof.
+        uint256 beforeProof = vm.snapshotState();
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, id));
+        vm.prank(sp);
+        pdpVerifier.provePossession{value: 1 ether}(id, _zeroPieceProofs());
+        assertEq(pdpVerifier.getDataSetLastProvenEpoch(id), activity);
+        assertFalse(fwss.provenPeriods(id, 0));
+
+        assertTrue(vm.revertToState(beforeProof));
+        _checkDeletionWindow(id, activity);
+    }
+
+    function testProofBeforeSweepUpdatesActivityWithoutRecordingProof() public {
+        uint256 id = _prepareDirectExit();
+        vm.prank(sp);
+        pdpVerifier.provePossession{value: 1 ether}(id, _zeroPieceProofs());
+        _sweep(id);
+
+        assertEq(pdpVerifier.getDataSetLastProvenEpoch(id), vm.getBlockNumber());
+        assertFalse(fwss.provenThisPeriod(id));
+        assertFalse(fwss.provenPeriods(id, 0));
+        assertEq(fwss.getDataSet(id).pdpEndEpoch, vm.getBlockNumber());
+        _checkDeletionWindow(id, vm.getBlockNumber());
+    }
+
+    function _checkDeletionWindow(uint256 id, uint256 activity) private {
+        vm.prank(sp);
+        pdpVerifier.proposeDataSetStorageProvider(id, keeper);
+        vm.prank(keeper);
+        vm.expectRevert(Errors.StorageProviderChangesNotSupported.selector);
+        pdpVerifier.claimDataSetStorageProvider(id, "");
+
+        vm.roll(activity + PDP_INACTIVITY_WINDOW);
+        vm.startPrank(keeper);
+        vm.expectRevert(PDPVerifier.OnlyStorageProvider.selector);
+        pdpVerifier.deleteDataSet(id, "");
+        vm.roll(activity + PDP_INACTIVITY_WINDOW + 1);
+        pdpVerifier.deleteDataSet(id, "");
+        assertTrue(pdpVerifier.cleanupPieces(id, 1));
+        vm.stopPrank();
+        _assertDataSetCleared(id);
     }
 
     // A permissionless caller cannot trigger abandonment before INACTIVITY_WINDOW has elapsed.
