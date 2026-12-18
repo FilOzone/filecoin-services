@@ -31,7 +31,8 @@ import {
     TOKEN_DECIMALS
 } from "../lib/PriceListUSDFC.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
-import {LibRails} from "../lib/LibRails.sol";
+import {RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
+import {DataSetAbandoned, LibRails} from "../lib/LibRails.sol";
 import {LibRailsV2} from "../lib/LibRailsV2.sol";
 import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
 import {FWSSPDPVerifier} from "../lib/FWSSPDPVerifier.sol";
@@ -296,7 +297,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
     /**
      * @notice Handles data set deletion after voluntary termination or via the abandonment path.
      * @dev Called by the PDPVerifier contract when a data set is deleted.
-     *      FilecoinPayV2 requires all rails to be closed. FilecoinPayV1 also allows inline teardown after inactivity.
+     *      A live PDP rail can be closed here after inactivity if no termination is scheduled.
      * @param dataSetId The ID of the data set being deleted
      */
     function dataSetDeleted(
@@ -316,7 +317,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         uint256 activation = provingActivationEpoch[dataSetId];
 
         if (!_isV1Rail(info.pdpRailId)) {
-            filecoinPayV2.requireRailsClosed(dataSetId, info);
+            _closeV2RailsOnDeletion(dataSetId, info, activation);
             delete provingActivationEpoch[dataSetId];
         } else if (info.pdpEndEpoch == 0) {
             // FilecoinPayV1 abandonment forfeits pending fees and returns the reserve.
@@ -382,6 +383,32 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         // Complete cleanup
         delete dataSetAuthorizer[dataSetId];
         delete dataSetInfo[dataSetId];
+    }
+
+    /// @notice Closes an abandoned V2 PDP rail and terminates any CDN rails before deleting the data set record.
+    function _closeV2RailsOnDeletion(uint256 dataSetId, DataSetInfo storage info, uint256 activation) private {
+        StreamState memory rail = filecoinPayV2.pdpRail(info);
+        if (RailIdLibrary.exists(rail)) {
+            require(info.pdpEndEpoch == 0, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
+            _verifyInactivity(dataSetId);
+            (uint256 payout,) = LibRailsV2.resolveHeldPayment(
+                dataSetId, info, rail, provenPeriods[dataSetId], activation, maxProvingPeriod
+            );
+            LibRailsV2.recordPdpEnd(info);
+            // Unlock the remainder before Pay can use it to cover unproven debt.
+            filecoinPayV2.closePdpRail(dataSetId, info, payout, rail.available - payout);
+            emit DataSetAbandoned(dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
+        }
+
+        if (info.cdnRailId != 0) {
+            filecoinPayV2.terminateCDNRails(
+                dataSetId,
+                LibStorageTerms.getRecord(info.storageTermsId).token,
+                info.payer,
+                info.payee,
+                filBeamBeneficiaryAddress
+            );
+        }
     }
 
     /**
