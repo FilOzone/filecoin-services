@@ -1057,6 +1057,19 @@
     "stateMutability": "view"
   },
   {
+    "type": "function",
+    "name": "sweepTerminatedRails",
+    "inputs": [
+      {
+        "name": "dataSetIds",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
     "type": "event",
     "name": "CDNPaymentRailsToppedUp",
     "inputs": [
@@ -1551,6 +1564,27 @@
         "internalType": "bytes32"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "UnexpectedRailCount",
+    "inputs": [
+      {
+        "name": "expected",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "actual",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnsortedDataSetIds",
+    "inputs": []
   },
   {
     "type": "error",
