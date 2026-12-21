@@ -30,7 +30,7 @@ import {
     TERMINATE_FEE,
     TOKEN_DECIMALS
 } from "../lib/PriceListUSDFC.sol";
-import {MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {LibRails} from "../lib/LibRails.sol";
@@ -299,7 +299,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
 
     /// @notice Clears local payment locks for PDP rails already closed on FilecoinPayV2.
     /// @dev Anyone can call this. A missing rail ends payment at detection or an earlier notice deadline.
-    /// @param dataSetIds Data set IDs in nondecreasing order. Duplicates and unregistered IDs are ignored.
+    /// @param dataSetIds Nonzero data set IDs in strictly increasing order. Unregistered IDs are ignored.
     function sweepTerminatedRails(uint256[] calldata dataSetIds) external {
         // Allocate before newScript: the builder appends at the free memory pointer.
         uint256[] memory candidates = new uint256[](dataSetIds.length);
@@ -308,8 +308,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         ScriptBuilder script = newScript();
         for (uint256 i; i < dataSetIds.length; ++i) {
             uint256 id = dataSetIds[i];
-            require(id >= previous, UnsortedDataSetIds());
-            if (id == previous) continue;
+            require(id > previous, UnsortedDataSetIds());
             previous = id;
 
             DataSetInfo storage info = dataSetInfo[id];
@@ -325,7 +324,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         }
         if (count == 0) return;
 
-        bytes32[] memory rails = filecoinPayV2.executeScript(MODIFY_RAILS, script.build());
+        bytes32[] memory rails = filecoinPayV2.executeScript(NONE, script.build());
         require(rails.length == count, UnexpectedRailCount(count, rails.length));
 
         for (uint256 i; i < count; ++i) {

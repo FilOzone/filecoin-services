@@ -2,7 +2,7 @@
 pragma solidity ^0.8.37;
 
 import {EXTSLOAD} from "@filecoin-pay-v2/lib/Script.sol";
-import {MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
 import {Vm} from "forge-std/Test.sol";
 import {Cids} from "@pdp/Cids.sol";
@@ -881,21 +881,17 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), deleted, "");
         _payerEndsRail(last);
 
-        uint256[] memory ids = new uint256[](8);
-        ids[1] = dataSetId;
-        ids[2] = v1;
-        ids[3] = live;
-        ids[4] = live;
-        ids[5] = deleted;
-        ids[6] = last;
-        ids[7] = last;
+        uint256[] memory ids = new uint256[](5);
+        ids[0] = dataSetId;
+        ids[1] = v1;
+        ids[2] = live;
+        ids[3] = deleted;
+        ids[4] = last;
 
         bytes memory script =
             abi.encodePacked(uint8(EXTSLOAD), pdpRailId, uint8(EXTSLOAD), liveRail, uint8(EXTSLOAD), lastRail);
         vm.expectCall(address(filecoinPayV2), bytes(""), 1);
-        vm.expectCall(
-            address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)", MODIFY_RAILS, script), 1
-        );
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)", NONE, script), 1);
         vm.recordLogs();
         vm.prank(makeAddr("keeper"));
         pdpServiceWithPayments.sweepTerminatedRails(ids);
@@ -925,19 +921,35 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _sweep();
         vm.roll(createdAt + 1);
 
-        uint256[] memory ids = new uint256[](4);
-        ids[1] = dataSetId;
-        ids[2] = v1;
-        ids[3] = type(uint256).max;
+        uint256[] memory ids = new uint256[](3);
+        ids[0] = dataSetId;
+        ids[1] = v1;
+        ids[2] = type(uint256).max;
         vm.expectCall(address(filecoinPayV2), bytes(""), 0);
         pdpServiceWithPayments.sweepTerminatedRails(new uint256[](0));
         pdpServiceWithPayments.sweepTerminatedRails(ids);
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, createdAt);
     }
 
-    function testSweepRejectsDescendingIdsBeforeCallingPay() public {
+    function testSweepRejectsZeroIdBeforeCallingPay() public {
+        _expectInvalidSweepIds(new uint256[](1));
+    }
+
+    function testSweepRejectsDuplicateIdsBeforeCallingPay() public {
         uint256[] memory ids = new uint256[](2);
         ids[0] = dataSetId;
+        ids[1] = dataSetId;
+        _expectInvalidSweepIds(ids);
+    }
+
+    function testSweepRejectsDescendingIdsBeforeCallingPay() public {
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = dataSetId + 1;
+        ids[1] = dataSetId;
+        _expectInvalidSweepIds(ids);
+    }
+
+    function _expectInvalidSweepIds(uint256[] memory ids) private {
         vm.expectCall(address(filecoinPayV2), bytes(""), 0);
         vm.expectRevert(FWSSDataSetModule.UnsortedDataSetIds.selector);
         pdpServiceWithPayments.sweepTerminatedRails(ids);
@@ -945,9 +957,8 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
 
     function testSweepRejectsFailedOrMisalignedReads() public {
         uint256 locked = _pdpRateLockup();
-        bytes memory callData = abi.encodeWithSignature(
-            "executeScript(uint256,bytes)", MODIFY_RAILS, abi.encodePacked(uint8(EXTSLOAD), pdpRailId)
-        );
+        bytes memory callData =
+            abi.encodeWithSignature("executeScript(uint256,bytes)", NONE, abi.encodePacked(uint8(EXTSLOAD), pdpRailId));
         vm.mockCallRevert(address(filecoinPayV2), callData, abi.encodeWithSelector(FilecoinPayV2.Truncated.selector));
         vm.expectRevert(FilecoinPayV2.Truncated.selector);
         _sweep();
