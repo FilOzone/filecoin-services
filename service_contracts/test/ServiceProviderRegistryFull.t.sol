@@ -488,9 +488,10 @@ contract ServiceProviderRegistryFullTest is MockFVMTest {
         vm.prank(provider1);
         registry.removeProvider();
 
-        // Try to update
+        // Try to update. The address stays mapped to the now-inactive provider, so the guard is the
+        // active check rather than the registration check.
         vm.prank(provider1);
-        vm.expectRevert("Provider not registered");
+        vm.expectRevert("Provider is not active");
         registry.updateProduct(ServiceProviderRegistryStorage.ProductType.PDP, keys, values);
     }
 
@@ -527,8 +528,11 @@ contract ServiceProviderRegistryFullTest is MockFVMTest {
         // Verify removal
         assertFalse(registry.isProviderActive(1), "Provider should be inactive");
         assertFalse(registry.isRegisteredProvider(provider1), "Provider should not be registered");
+        // The address stays mapped to the soft-deleted provider, so the lookup returns the inactive
+        // record rather than an empty one.
         ServiceProviderRegistry.ServiceProviderInfoView memory removedInfo = registry.getProviderByAddress(provider1);
-        assertEq(removedInfo.info.serviceProvider, address(0), "Address lookup should return empty");
+        assertEq(removedInfo.info.serviceProvider, provider1, "Address lookup should return the inactive record");
+        assertFalse(removedInfo.info.isActive, "Looked-up record should be inactive");
 
         // Verify provider info still exists (soft delete)
         ServiceProviderRegistry.ServiceProviderInfoView memory info = registry.getProvider(1);
@@ -562,8 +566,10 @@ contract ServiceProviderRegistryFullTest is MockFVMTest {
         vm.prank(provider1);
         registry.removeProvider();
 
+        // The address stays mapped after removal, so a second removal is caught by the active guard,
+        // which also prevents a double activeProviderCount decrement.
         vm.prank(provider1);
-        vm.expectRevert("Provider not registered");
+        vm.expectRevert("Provider is not active");
         registry.removeProvider();
     }
 
