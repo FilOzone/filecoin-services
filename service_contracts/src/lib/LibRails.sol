@@ -80,7 +80,16 @@ library LibRails {
         (,, uint256 availableFunds,) = payments.getAccountInfoIfSettled(token, payer);
         require(availableFunds >= requiredLockup, Errors.InsufficientLockupFunds(payer, requiredLockup, availableFunds));
 
-        // Check operator approval settings
+        _validateOperatorApproval(payments, token, payer, requiredLockup, datasetFeePerMonth / EPOCHS_PER_MONTH);
+    }
+
+    function _validateOperatorApproval(
+        FilecoinPayV1 payments,
+        IERC20 token,
+        address payer,
+        uint256 requiredLockup,
+        uint256 datasetFeePerEpoch
+    ) private view {
         (
             bool isApproved,
             uint256 rateAllowance,
@@ -96,7 +105,6 @@ library LibRails {
         // Rate-allowance headroom for the per-dataset fee rate: the floor of any non-empty
         // dataset's rate (size-proportional component sits on top). Empty datasets never consume
         // it; required up front for the dataset to be eligible to receive pieces.
-        uint256 datasetFeePerEpoch = datasetFeePerMonth / EPOCHS_PER_MONTH;
         require(
             rateAllowance >= rateUsage + datasetFeePerEpoch,
             Errors.InsufficientRateAllowance(payer, address(this), rateAllowance, rateUsage, datasetFeePerEpoch)

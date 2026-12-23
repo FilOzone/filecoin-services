@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {FilecoinWarmStorageServiceFixture} from "./helpers/FilecoinWarmStorageServiceFixture.sol";
 import {stdError} from "forge-std/StdError.sol";
 import {Cids} from "@pdp/Cids.sol";
+import {IFilecoinWarmStorageService} from "../src/interfaces/IFilecoinWarmStorageService.sol";
 import {DataSetInfoView} from "../src/lib/FWSSViewTypes.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {Errors} from "../src/Errors.sol";
@@ -703,6 +704,8 @@ contract OpFeesTest is FilecoinWarmStorageServiceFixture {
         uint256 amount = (uint256(1) << 97) | topUp;
         uint96 expectedBalance = info.lifecycleReserveBalance + uint96(topUp);
 
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit IFilecoinWarmStorageService.LifecycleReserveToppedUp(dataSetId, topUp, expectedBalance);
         vm.prank(client);
         pdpServiceWithPayments.topUpLifecycleReserve(dataSetId, amount);
 

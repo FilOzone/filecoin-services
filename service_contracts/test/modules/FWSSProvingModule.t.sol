@@ -26,12 +26,17 @@ contract FWSSProvingModuleTest is FilecoinWarmStorageServiceFixture {
 
     function testConstructorRejectsZeroPaymentsAddress() public {
         vm.expectRevert(abi.encodeWithSelector(Errors.ZeroAddress.selector, Errors.AddressField.FilecoinPayV1));
-        new FWSSProvingModule(address(0), address(mockPDPVerifier));
+        new FWSSProvingModule(address(0), address(mockPDPVerifier), address(filecoinPayV2));
     }
 
     function testConstructorRejectsZeroPDPVerifierAddress() public {
         vm.expectRevert(abi.encodeWithSelector(Errors.ZeroAddress.selector, Errors.AddressField.PDPVerifier));
-        new FWSSProvingModule(address(payments), address(0));
+        new FWSSProvingModule(address(payments), address(0), address(filecoinPayV2));
+    }
+
+    function testConstructorRejectsZeroFilecoinPayV2Address() public {
+        vm.expectRevert(abi.encodeWithSelector(Errors.ZeroAddress.selector, Errors.AddressField.FilecoinPayV2));
+        new FWSSProvingModule(address(payments), address(mockPDPVerifier), address(0));
     }
 
     function testOnlyConfiguredPDPVerifierCanSubmitProof() public {
@@ -50,7 +55,7 @@ contract FWSSProvingModuleTest is FilecoinWarmStorageServiceFixture {
 
     function testProvingDoesNotExportConfigSelectors() public view {
         bytes4[] memory selectors = AbiCheats.getSelectors(vm, "out/FWSSProvingModule.sol/FWSSProvingModule.json");
-        assertEq(selectors.length, 6);
+        assertEq(selectors.length, 7);
         for (uint256 i; i < selectors.length; ++i) {
             assertTrue(selectors[i] != IFWSSConfig.paymentsContractAddress.selector);
             assertTrue(selectors[i] != IFWSSConfig.pdpVerifierAddress.selector);

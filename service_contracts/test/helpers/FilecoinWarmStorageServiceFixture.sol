@@ -10,6 +10,8 @@ import {PDPListener} from "@pdp/PDPVerifier.sol";
 import {ProxyStorage} from "@erc8167/lib/ProxyStorage.sol";
 import {SessionKeyRegistry} from "@session-key-registry/SessionKeyRegistry.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
+import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IFilecoinWarmStorageService} from "../../src/interfaces/IFilecoinWarmStorageService.sol";
 import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
@@ -20,6 +22,7 @@ import {ServiceProviderRegistryStorage} from "../../src/ServiceProviderRegistryS
 import {ServiceProviderRegistry} from "../../src/ServiceProviderRegistry.sol";
 import {FWSSStorage} from "../../src/storage/FWSSStorage.sol";
 import {FWSSDeployer} from "../../script/lib/FWSSDeployer.sol";
+import {CREATE_RAIL} from "@filecoin-pay-v2/lib/Permissions.sol";
 
 /// @dev Test-only facet for piece metadata and removal queue entries that FWSS no longer writes or cleans up.
 contract LegacyPieceMetadataFacet is FWSSStorage {
@@ -73,6 +76,7 @@ abstract contract FilecoinWarmStorageServiceFixture is MockFVMTest, FWSSDeployer
     IFilecoinWarmStorageService public pdpServiceWithPayments;
     MockPDPVerifier public mockPDPVerifier;
     FilecoinPayV1 public payments;
+    FilecoinPayV2 public filecoinPayV2;
     MockERC20 public mockUSDFC;
     ServiceProviderRegistry public serviceProviderRegistry;
     SessionKeyRegistry public sessionKeyRegistry = new SessionKeyRegistry();
@@ -227,6 +231,7 @@ abstract contract FilecoinWarmStorageServiceFixture is MockFVMTest, FWSSDeployer
 
         // Deploy FilecoinPayV1 contract (no longer upgradeable)
         payments = new FilecoinPayV1();
+        filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(mockUSDFC));
 
         // Transfer tokens to client for payment
         mockUSDFC.safeTransfer(client, 10000 * 10 ** mockUSDFC.decimals());
@@ -239,6 +244,7 @@ abstract contract FilecoinWarmStorageServiceFixture is MockFVMTest, FWSSDeployer
         pdpServiceWithPayments = _deployFWSS(
             FWSSDeployment({
                 payments: address(payments),
+                filecoinPayV2: address(filecoinPayV2),
                 pdpVerifier: address(mockPDPVerifier),
                 usdfc: address(mockUSDFC),
                 filBeamBeneficiary: filBeamBeneficiary,
@@ -388,6 +394,16 @@ abstract contract FilecoinWarmStorageServiceFixture is MockFVMTest, FWSSDeployer
 
     function _rateForLeaves(uint256 leafCount) internal pure returns (uint256) {
         return _combinedMonthlyStorageRate(Cids.leafCountToRawSize(leafCount));
+    }
+
+    /// @dev Deposits USDFC into FilecoinPayV2 for `payer` and lets FWSS open rails from it.
+    function _fundV2Payer(address payer, uint256 amount) internal {
+        mockUSDFC.safeTransfer(payer, amount);
+        vm.startPrank(payer);
+        mockUSDFC.approve(address(filecoinPayV2), amount);
+        filecoinPayV2.deposit(address(mockUSDFC), amount);
+        filecoinPayV2.authorize(address(pdpServiceWithPayments), CREATE_RAIL);
+        vm.stopPrank();
     }
 
     /// @dev Routes a selector without a migration, such as to a test-only facet.

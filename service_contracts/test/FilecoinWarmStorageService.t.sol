@@ -15,6 +15,8 @@ import {IDataSetAuthorizer} from "../src/interfaces/IDataSetAuthorizer.sol";
 import {LibSignatureVerification} from "../src/lib/LibSignatureVerification.sol";
 import {FilecoinWarmStorageServiceStateLibrary} from "../src/lib/FilecoinWarmStorageServiceStateLibrary.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
+import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {IWFIL} from "@filecoin-pay-v2/interfaces/IWFIL.sol";
 import {MockERC20, MockPDPVerifier} from "./mocks/SharedMocks.sol";
 import {Errors} from "../src/Errors.sol";
 
@@ -241,6 +243,7 @@ contract FilecoinWarmStorageServiceTest is FilecoinWarmStorageServiceFixture {
                 _deployFWSS(
                     FWSSDeployment({
                         payments: address(payments),
+                        filecoinPayV2: address(filecoinPayV2),
                         pdpVerifier: address(mockPDPVerifier),
                         usdfc: address(mockUSDFC),
                         filBeamBeneficiary: filBeamBeneficiary,
@@ -699,6 +702,7 @@ contract FilecoinWarmStorageServiceUpgradeTest is Test, FWSSDeployer {
     IFilecoinWarmStorageService public warmStorageService;
     MockPDPVerifier public mockPDPVerifier;
     FilecoinPayV1 public payments;
+    FilecoinPayV2 public filecoinPayV2;
     MockERC20 public mockUSDFC;
     ServiceProviderRegistry public serviceProviderRegistry;
 
@@ -725,10 +729,12 @@ contract FilecoinWarmStorageServiceUpgradeTest is Test, FWSSDeployer {
 
         // Deploy FilecoinPayV1 contract (no longer upgradeable)
         payments = new FilecoinPayV1();
+        filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(mockUSDFC));
 
         warmStorageService = _deployFWSS(
             FWSSDeployment({
                 payments: address(payments),
+                filecoinPayV2: address(filecoinPayV2),
                 pdpVerifier: address(mockPDPVerifier),
                 usdfc: address(mockUSDFC),
                 filBeamBeneficiary: filBeamBeneficiary,

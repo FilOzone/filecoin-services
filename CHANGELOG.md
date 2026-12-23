@@ -5,6 +5,64 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+
+- Anyone can call `sweepTerminatedRails(uint256[])` with nonzero data set IDs in strictly increasing order to clear FWSS payment locks for PDP rails already closed on FilecoinPayV2.
+- Storage terms gain a `payVersion` field: `0` is FilecoinPayV1, `1` is FilecoinPayV2.
+  A data set created with FilecoinPayV2 terms opens its rails on FilecoinPayV2 in one script, with FWSS as the operator.
+  The payer deposits the selected currency into FilecoinPayV2 and authorizes FWSS with `CREATE_RAIL`.
+  In the same script FWSS locks the terminate fee and the CDN lockups on the new rails and pays the creation fee to the payee, and FilecoinPayV2 reverts the script when the balance is short.
+  The stored rail IDs are FilecoinPayV2 rail hashes.
+  Record zero and terms registered before the field existed read `0`, so their data sets stay on FilecoinPayV1 as before.
+- The FWSS ABI adds `DataSetIdTooLarge` and `UnsupportedPayVersion`.
+
+### Changed
+
+- **Breaking ABI:** `StorageTerms` appends `uint8 payVersion`, which changes the selectors of `registerStorageTerms` and `getStorageTermsId`, the return data of `getStorageTerms`, and the `StorageTermsRegistered` event.
+  Terms IDs now hash under `filecoin.FWSS.StorageTerms.v2` with `payVersion` appended, so `getStorageTermsId` no longer returns the 1.6.0 ID of a definition.
+  Records registered under 1.6.0 keep their IDs; record zero is unaffected.
+- FilecoinPayV2 data sets keep no lifecycle reserve to refill: FWSS pays each one-time fee to the payee when it arises.
+  Their PDP rail keeps only the scaled terminate fee locked, which `lifecycleReserveBalance` reports, and `pendingOneTimePayments` stays zero.
+  Scheduling piece removals pays its fee with a lock and a disburse on the PDP rail, so payment the rail already holds stays.
+  A payer balance short of a fee reverts with FilecoinPayV2 `InsufficientBalance`.
+- Adding pieces to a FilecoinPayV2 data set sets its PDP rail rate in one script that needs no grant from the payer, as FilecoinPayV1 rails do.
+  The script locks a month of the rate (`rate × DEFAULT_LOCKUP_PERIOD`) on the PDP rail, moves that lock when the rate changes, and pays the add fee to the payee.
+  A rate that drops after processed deletions unlocks the difference.
+  A payer short of the lock or the fee reverts with FilecoinPayV2 `InsufficientBalance`, and a payer whose balance has run out reverts with `Behind`.
+  A rate above FilecoinPayV2's `uint88` reverts with the new `RateTooLarge` error.
+  `DataSetInfo` records that lock in a new `pdpRateLockup` field at relative slot 12, so the `settleRail` callback counts neither the reserve nor the lock as held payment without reading the rail.
+- After piece removals, `nextProvingPeriod` on a FilecoinPayV2 data set sets its PDP rail rate on FilecoinPayV2 for the remaining leaf count and unlocks the lock difference, instead of calling FilecoinPayV1 and reverting.
+  The rate change settles the rail first, so the `settleRail` callback arbitrates the epochs since the last settlement at the old rate.
+  When the rail already has that rate, set by a later `piecesAdded` or kept by rounding, `nextProvingPeriod` leaves the rail alone, so a payer who is behind does not block proving.
+- On FilecoinPayV2, `terminateService` closes the PDP rail immediately with payer consent or when the payer leaves alone.
+  FWSS pays the termination fee with consent or the 30-day rate lock when the payer leaves alone.
+  One script releases earlier held payment according to proofs and terminates the rail.
+  FilecoinPayV2 settles funded epochs, pays any outstanding debt from the remaining lock and refunds the rest.
+  Debt can consume the lifecycle reserve after the notice payment.
+  Use FilecoinPayV2's `RailTerminated` for the close block.
+  FWSS keeps `PDPPaymentTerminated` for FilecoinPayV1 only.
+- A provider calling `terminateService` alone on FilecoinPayV2 starts 30 days of notice.
+  The provider can prove until the deadline and the payer can leave early without a notice charge.
+  Anyone can call `terminateService` with empty extra data at or after the deadline to close the PDP rail.
+  The callback refunds funded accrual past the deadline, but FilecoinPayV2 can still pay debt through the actual close block.
+  Deletion waits for the PDP rail to close.
+- FWSS detects a direct payer exit on FilecoinPayV2 during termination, proving or deletion.
+- On FilecoinPayV2, `dataSetDeleted` reads both CDN rails together and closes any still open in one script.
+  Each successful close returns the unused lock to the payer immediately.
+  Deletion reverts if a rail that is still open fails to close.
+- On FilecoinPayV2, `dataSetDeleted` can close an abandoned PDP rail after inactivity when no termination is scheduled.
+  FWSS releases the lifecycle reserve and rate lock to the payer, settles only proven epochs and charges no termination fee.
+  FWSS emits `DataSetAbandoned`.
+- `retargetDataSetPayee` reverts with `UnsupportedPayVersion` for FilecoinPayV2 data sets, which keep paying the payee they were created with.
+- FWSS skips the empty proof bitmap when deleting a data set in the block that activated proving.
+- FWSS builds against FilecoinPayV2 `02d13a8`.
+  FWSS uses `MODIFY_RAILS` for scripts that modify FilecoinPayV2 rails and the payer still authorizes FWSS with `CREATE_RAIL`.
+  `terminateCDNService` closes all active CDN rails in one script. If a close fails, the transaction reverts and keeps `withCDN` for a retry.
+  FilecoinPayV2 keeps 1/50 of every payout in FIL, WFIL and USDFC and 1/25 in other tokens, so the payee receives each payout less that fee, while FWSS events report the full amount.
+  When the payer terminates a PDP rail on FilecoinPayV2 directly, FilecoinPayV2 skips the `settleRail` callback and pays the payee the whole rail balance, proven or not, and FWSS emits no `PDPPaymentSettled` for it.
+  FilecoinPayV2's constructor now takes the WFIL and USDFC token addresses.
+  FilecoinPayV2 renumbered its permission bits and script opcodes, so off-chain code that grants `CREATE_RAIL` or builds scripts must take them from this release.
+
 ### Fixed
 
 - `LibSignatureVerification.recoverSigner` reverts with `SignatureRecoveryFailed()` when a signature recovers to the zero address, so FWSS never looks up `address(0)` as a session key. `ServiceProviderRegistry` already rejected this case.

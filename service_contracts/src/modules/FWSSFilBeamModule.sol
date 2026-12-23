@@ -2,23 +2,37 @@
 pragma solidity 0.8.37;
 
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
+import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {Errors} from "../Errors.sol";
 import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
 import {LibRails} from "../lib/LibRails.sol";
+import {LibRailsV2} from "../lib/LibRailsV2.sol";
+import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
+import {PAY_VERSION_FILECOIN_PAY_V2, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
+import {FWSSFilecoinPayV2} from "../lib/FWSSFilecoinPayV2.sol";
 
 /// @title FWSSFilBeamModule
 /// @notice Manages FWSS CDN payment rails and the FilBeam controller.
-contract FWSSFilBeamModule is FWSSStorage {
+contract FWSSFilBeamModule is FWSSStorage, FWSSFilecoinPayV2 {
     using LibRails for FilecoinPayV1;
+    using LibRailsV2 for FilecoinPayV2;
 
     FilecoinPayV1 internal immutable paymentContract;
 
+    address internal immutable filBeamBeneficiaryAddress;
+
     /// @notice Configures the immutable dependencies used by this module.
     /// @param _paymentsContractAddress The FilecoinPay contract holding the FWSS rails.
-    constructor(address _paymentsContractAddress) {
+    /// @param _filecoinPayV2Address The FilecoinPayV2 contract that FWSS rails move to.
+    /// @param _filBeamBeneficiaryAddress The beneficiary of FilBeam payment rails.
+    constructor(address _paymentsContractAddress, address _filecoinPayV2Address, address _filBeamBeneficiaryAddress)
+        FWSSFilecoinPayV2(_filecoinPayV2Address)
+    {
         require(_paymentsContractAddress != address(0), Errors.ZeroAddress(Errors.AddressField.FilecoinPayV1));
+        require(_filBeamBeneficiaryAddress != address(0), Errors.ZeroAddress(Errors.AddressField.FilBeamBeneficiary));
         paymentContract = FilecoinPayV1(_paymentsContractAddress);
+        filBeamBeneficiaryAddress = _filBeamBeneficiaryAddress;
     }
 
     event FilBeamControllerChanged(address oldController, address newController);
@@ -57,7 +71,14 @@ contract FWSSFilBeamModule is FWSSStorage {
         // Check if CDN rails are configured (presence of rails indicates CDN was set up)
         require(info.cdnRailId != 0 && info.cacheMissRailId != 0, Errors.InvalidDataSetId(dataSetId));
 
-        paymentContract.settleCDNRails(info.cdnRailId, info.cacheMissRailId, cdnAmount, cacheMissAmount);
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) {
+            filecoinPayV2.settleCDNRails(
+                dataSetId, terms.token, info.payer, info.payee, filBeamBeneficiaryAddress, cdnAmount, cacheMissAmount
+            );
+        } else {
+            paymentContract.settleCDNRails(info.cdnRailId, info.cacheMissRailId, cdnAmount, cacheMissAmount);
+        }
     }
 
     /**
@@ -76,14 +97,32 @@ contract FWSSFilBeamModule is FWSSStorage {
         // Check if CDN service is configured
         require(dataSetHasCDNMetadataKey(dataSetId), Errors.FilBeamServiceNotConfigured(dataSetId));
 
-        // Check if cache miss and CDN rails are configured
-        require(info.cacheMissRailId != 0 && info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
-
-        paymentContract.topUpCDNRails(
-            dataSetId, info.cacheMissRailId, info.cdnRailId, cacheMissAmountToAdd, cdnAmountToAdd
-        );
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) {
+            filecoinPayV2.topUpCDNRails(
+                dataSetId,
+                terms.token,
+                info.payer,
+                info.payee,
+                filBeamBeneficiaryAddress,
+                cdnAmountToAdd,
+                cacheMissAmountToAdd
+            );
+        } else {
+            // Check if cache miss and CDN rails are configured
+            require(info.cacheMissRailId != 0 && info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
+            paymentContract.topUpCDNRails(
+                dataSetId, info.cacheMissRailId, info.cdnRailId, cacheMissAmountToAdd, cdnAmountToAdd
+            );
+        }
     }
 
+    /**
+     * @notice Terminates the CDN payment rails and removes the withCDN metadata
+     * @dev Only callable by FilCDN (Operator) contract. FilecoinPayV1 rails keep their lockup period for FilBeam to
+     * settle; FilecoinPayV2 rails end at once and return their locked balance to the payer.
+     * @param dataSetId The ID of the data set
+     */
     function terminateCDNService(uint256 dataSetId) external onlyFilBeamController {
         // Check if CDN service is configured
         require(deleteCDNMetadataKey(dataSetMetadataKeys[dataSetId]), Errors.FilBeamServiceNotConfigured(dataSetId));
@@ -94,7 +133,12 @@ contract FWSSFilBeamModule is FWSSStorage {
         require(info.cacheMissRailId != 0, Errors.InvalidDataSetId(dataSetId));
         require(info.cdnRailId != 0, Errors.InvalidDataSetId(dataSetId));
 
-        LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
+        StorageTermsRecord storage terms = LibStorageTerms.getRecord(info.storageTermsId);
+        if (terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2) {
+            filecoinPayV2.terminateCDNRails(dataSetId, terms.token, info.payer, info.payee, filBeamBeneficiaryAddress);
+        } else {
+            LibStoragePayments.terminateCDNRails(dataSetId, info, paymentContract);
+        }
     }
 
     function transferFilBeamController(address newController) external onlyFilBeamController {

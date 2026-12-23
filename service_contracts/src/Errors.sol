@@ -28,7 +28,9 @@ library Errors {
         /// FilBeam beneficiary address
         FilBeamBeneficiary,
         /// View contract address
-        View
+        View,
+        /// FilecoinPayV2 contract address
+        FilecoinPayV2
     }
 
     /// @notice Enumerates the types of commission rates used in the protocol
@@ -370,6 +372,10 @@ library Errors {
     /// @param requiredEpoch The first epoch at which abandonment is allowed
     /// @param currentBlock The current block number
     error DataSetNotAbandoned(uint256 dataSetId, uint256 requiredEpoch, uint256 currentBlock);
+
+    /// @notice The storage terms' payment version is unknown or not supported by this operation
+    /// @param payVersion The payment version of the storage terms
+    error UnsupportedPayVersion(uint8 payVersion);
 
     /// @notice The data set payee already matches the registry payee
     /// @param dataSetId The data set ID

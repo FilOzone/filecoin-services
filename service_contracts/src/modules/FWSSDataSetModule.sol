@@ -27,24 +27,34 @@ import {
     LIFECYCLE_RESERVE_TARGET,
     SERVICE_COMMISSION_BPS,
     STORAGE_PRICE_PER_TIB_PER_MONTH,
+    TERMINATE_FEE,
     TOKEN_DECIMALS
 } from "../lib/PriceListUSDFC.sol";
-import {LibRails} from "../lib/LibRails.sol";
+import {NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
+import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
+import {RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
+import {DataSetAbandoned, LibRails} from "../lib/LibRails.sol";
+import {LibRailsV2} from "../lib/LibRailsV2.sol";
 import {LibStoragePayments} from "../lib/LibStoragePayments.sol";
 import {FWSSPDPVerifier} from "../lib/FWSSPDPVerifier.sol";
+import {FWSSFilecoinPayV2} from "../lib/FWSSFilecoinPayV2.sol";
 import {LibProving} from "../lib/LibProving.sol";
 import {LibSignatureVerification} from "../lib/LibSignatureVerification.sol";
-import {StorageTermsRecord} from "../lib/StorageTerms.sol";
+import {PAY_VERSION_FILECOIN_PAY_V2, StorageTermsRecord} from "../lib/StorageTerms.sol";
 import {LibStorageTerms} from "../lib/LibStorageTerms.sol";
 import {StoragePricing} from "../lib/StoragePricing.sol";
 
 /// @title FWSSDataSetModule
 /// @notice Manages data set creation and deletion.
-contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
+contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, FWSSFilecoinPayV2 {
     using LibRails for FilecoinPayV1;
+    using LibRailsV2 for FilecoinPayV2;
 
     error UnsupportedExtraDataVariant(uint256 keysOffset);
     error StorageTermsNotEnabled(bytes32 storageTermsId);
+    error UnsortedDataSetIds();
+    error UnexpectedRailCount(uint256 expected, uint256 actual);
     error CDNUnsupportedCurrency(address token);
 
     event DataSetStorageTermsSelected(uint256 indexed dataSetId, bytes32 indexed storageTermsId);
@@ -67,14 +77,16 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
     /// @param _filBeamBeneficiaryAddress The beneficiary of FilBeam payment rails.
     /// @param _serviceProviderRegistry The registry of approved service providers.
     /// @param _sessionKeyRegistry The registry used to verify payer signatures.
+    /// @param _filecoinPayV2Address The FilecoinPayV2 contract that FWSS rails move to.
     constructor(
         address _paymentsContractAddress,
         address _pdpVerifierAddress,
         IERC20Metadata _usdfc,
         address _filBeamBeneficiaryAddress,
         ServiceProviderRegistry _serviceProviderRegistry,
-        SessionKeyRegistry _sessionKeyRegistry
-    ) FWSSPDPVerifier(_pdpVerifierAddress) {
+        SessionKeyRegistry _sessionKeyRegistry,
+        address _filecoinPayV2Address
+    ) FWSSPDPVerifier(_pdpVerifierAddress) FWSSFilecoinPayV2(_filecoinPayV2Address) {
         require(_paymentsContractAddress != address(0), Errors.ZeroAddress(Errors.AddressField.FilecoinPayV1));
         paymentContract = FilecoinPayV1(_paymentsContractAddress);
 
@@ -233,27 +245,33 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
             dataSetMetadata[dataSetId][key] = value;
         }
 
-        // The payer funds and approves the currency selected by the signed terms.
-
-        // Create the payment rails using the FilecoinPayV1 contract
-
         // Determine once whether CDN is enabled in metadata and reuse the result
         bool hasCDN = hasCDNMetadataKey(createData.metadataKeys);
         require(!hasCDN || terms.token == address(usdfcTokenAddress), CDNUnsupportedCurrency(terms.token));
 
-        (uint256 pdpRailId, uint256 cacheMissRailId, uint256 cdnRailId) = paymentContract.createRails(
-            dataSetId,
-            IERC20(terms.token),
-            createData.payer,
-            payee,
-            hasCDN ? filBeamBeneficiaryAddress : address(0),
-            terms.tokenDecimals
-        );
+        // The signed storage terms choose the payment contract; records that predate payVersion read FilecoinPayV1.
+        (uint256 pdpRailId, uint256 cacheMissRailId, uint256 cdnRailId) = terms.payVersion
+            == PAY_VERSION_FILECOIN_PAY_V2
+            ? filecoinPayV2.createRails(
+                dataSetId,
+                terms.token,
+                createData.payer,
+                payee,
+                hasCDN ? filBeamBeneficiaryAddress : address(0),
+                terms.tokenDecimals
+            )
+            : paymentContract.createRails(
+                dataSetId,
+                IERC20(terms.token),
+                createData.payer,
+                payee,
+                hasCDN ? filBeamBeneficiaryAddress : address(0),
+                terms.tokenDecimals
+            );
 
         railToDataSet[pdpRailId] = dataSetId;
         info.pdpRailId = pdpRailId;
-        info.lifecycleReserveBalance = uint96(StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, terms.tokenDecimals));
-        info.pendingOneTimePayments = uint96(StoragePricing.scaleAmount(CREATE_DATA_SET_FEE, terms.tokenDecimals));
+        _recordCreationFees(info, terms.payVersion == PAY_VERSION_FILECOIN_PAY_V2, terms.tokenDecimals);
         if (hasCDN) {
             info.cacheMissRailId = cacheMissRailId;
             info.cdnRailId = cdnRailId;
@@ -274,11 +292,59 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
         emit DataSetStorageTermsSelected(dataSetId, storageTermsId);
     }
 
+    /// @notice Records a new data set's lifecycle reserve and the creation fee it still owes
+    /// @param info The new data set
+    /// @param onFilecoinPayV2 Whether the data set's rails live on FilecoinPayV2
+    /// @param tokenDecimals The selected currency's precision
+    function _recordCreationFees(DataSetInfo storage info, bool onFilecoinPayV2, uint8 tokenDecimals) private {
+        if (onFilecoinPayV2) {
+            // createRails already paid the creation fee; the reserve stays at the locked termination fee.
+            info.lifecycleReserveBalance = uint96(StoragePricing.scaleAmount(TERMINATE_FEE, tokenDecimals));
+            return;
+        }
+        info.lifecycleReserveBalance = uint96(StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, tokenDecimals));
+        info.pendingOneTimePayments = uint96(StoragePricing.scaleAmount(CREATE_DATA_SET_FEE, tokenDecimals));
+    }
+
+    /// @notice Clears local payment locks for PDP rails already closed on FilecoinPayV2.
+    /// @dev Anyone can call this. A missing rail ends payment at detection or an earlier notice deadline.
+    /// @param dataSetIds Nonzero data set IDs in strictly increasing order. Unregistered IDs are ignored.
+    function sweepTerminatedRails(uint256[] calldata dataSetIds) external {
+        // Allocate before newScript: the builder appends at the free memory pointer.
+        uint256[] memory candidates = new uint256[](dataSetIds.length);
+        uint256 count;
+        uint256 previous;
+        ScriptBuilder script = newScript();
+        for (uint256 i; i < dataSetIds.length; ++i) {
+            uint256 id = dataSetIds[i];
+            require(id > previous, UnsortedDataSetIds());
+            previous = id;
+
+            DataSetInfo storage info = dataSetInfo[id];
+            uint256 railId = info.pdpRailId;
+            if (_isV1Rail(railId)) continue;
+
+            // An elapsed notice alone does not mean the locks have been cleared.
+            uint256 end = info.pdpEndEpoch;
+            if (end != 0 && end <= block.number && !LibRailsV2.hasPdpLocks(info)) continue;
+
+            candidates[count++] = id;
+            script = script.extsload(bytes32(railId));
+        }
+        if (count == 0) return;
+
+        bytes32[] memory rails = filecoinPayV2.executeScript(NONE, script.build());
+        require(rails.length == count, UnexpectedRailCount(count, rails.length));
+
+        for (uint256 i; i < count; ++i) {
+            if (rails[i] == bytes32(0)) LibRailsV2.endPdpPayment(dataSetInfo[candidates[i]]);
+        }
+    }
+
     /**
      * @notice Handles data set deletion after voluntary termination or via the abandonment path.
      * @dev Called by the PDPVerifier contract when a data set is deleted.
-     *      When pdpEndEpoch == 0 the rail was never terminated via terminateService; FWSS verifies
-     *      30-day inactivity and performs inline teardown so a keeper needs only one transaction.
+     *      A live PDP rail can be closed here after inactivity if no termination is scheduled.
      * @param dataSetId The ID of the data set being deleted
      */
     function dataSetDeleted(
@@ -297,9 +363,11 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
         // Cache before either branch clears it — needed to bound the provenPeriods loop below.
         uint256 activation = provingActivationEpoch[dataSetId];
 
-        if (info.pdpEndEpoch == 0) {
-            // Abandonment path: rail was never terminated via terminateService.
-            // SP forfeits pending op-fees; lifecycle reserve returns to the payer.
+        if (!_isV1Rail(info.pdpRailId)) {
+            _closeV2RailsOnDeletion(dataSetId, info, activation);
+            delete provingActivationEpoch[dataSetId];
+        } else if (info.pdpEndEpoch == 0) {
+            // FilecoinPayV1 abandonment forfeits pending fees and returns the reserve.
             _verifyInactivity(dataSetId);
             // abandonRails also terminates CDN rails and clears the proving activation epoch
             paymentContract.abandonRails(
@@ -340,7 +408,8 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
         // Clean up proving-related state
         delete provingDeadlines[dataSetId];
         delete provenThisPeriod[dataSetId];
-        if (activation != 0) {
+        // The activation block precedes period zero and has no proof bitmap to clear.
+        if (activation != 0 && block.number > activation) {
             uint256 lastPeriod = LibProving.provingPeriodForEpoch(activation, block.number, maxProvingPeriod);
             uint256 lastSlot = lastPeriod >> 8;
             for (uint256 slot = 0; slot <= lastSlot; slot++) {
@@ -361,6 +430,32 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
         // Complete cleanup
         delete dataSetAuthorizer[dataSetId];
         delete dataSetInfo[dataSetId];
+    }
+
+    /// @notice Closes an abandoned V2 PDP rail and terminates any CDN rails before deleting the data set record.
+    function _closeV2RailsOnDeletion(uint256 dataSetId, DataSetInfo storage info, uint256 activation) private {
+        StreamState memory rail = filecoinPayV2.pdpRail(info);
+        if (RailIdLibrary.exists(rail)) {
+            require(info.pdpEndEpoch == 0, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
+            _verifyInactivity(dataSetId);
+            (uint256 payout,) = LibRailsV2.resolveHeldPayment(
+                dataSetId, info, rail, provenPeriods[dataSetId], activation, maxProvingPeriod
+            );
+            LibRailsV2.recordPdpEnd(info);
+            // Unlock the remainder before Pay can use it to cover unproven debt.
+            filecoinPayV2.closePdpRail(dataSetId, info, payout, rail.available - payout);
+            emit DataSetAbandoned(dataSetId, info.pdpRailId, info.cacheMissRailId, info.cdnRailId);
+        }
+
+        if (info.cdnRailId != 0) {
+            filecoinPayV2.terminateCDNRails(
+                dataSetId,
+                LibStorageTerms.getRecord(info.storageTermsId).token,
+                info.payer,
+                info.payee,
+                filBeamBeneficiaryAddress
+            );
+        }
     }
 
     /**
@@ -409,13 +504,15 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
      *      current registry worker, so operators can rotate to a new worker first and pay retarget gas
      *      from that wallet (old worker spends nothing). Recipient is always registry payee. Does not
      *      terminate rails. Leaves the CDN rail unchanged. Reverts when the payer cannot cover lockup
-     *      through the current epoch.
+     *      through the current epoch. FilecoinPayV2 data sets revert with UnsupportedPayVersion: the payee is
+     *      part of a FilecoinPayV2 rail's id, so the rails cannot move this way.
      * @param dataSetId The data set whose rails to retarget
      */
     function retargetDataSetPayee(uint256 dataSetId) external {
         DataSetInfo storage info = dataSetInfo[dataSetId];
         require(info.pdpRailId != 0, Errors.InvalidDataSetId(dataSetId));
         require(info.pdpEndEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+        require(_isV1Rail(info.pdpRailId), Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
 
         ServiceProviderRegistry.ServiceProviderInfoView memory provider =
             serviceProviderRegistry.getProvider(info.providerId);

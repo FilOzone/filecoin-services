@@ -201,6 +201,80 @@
   },
   {
     "type": "event",
+    "name": "LifecycleReserveToppedUp",
+    "inputs": [
+      {
+        "name": "dataSetId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountAdded",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "totalLifecycleReserve",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PDPPaymentSettled",
+    "inputs": [
+      {
+        "name": "dataSetId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "railId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "fromEpoch",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "toEpoch",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "payout",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "refund",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "held",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "PieceAdded",
     "inputs": [
       {
@@ -642,6 +716,17 @@
   },
   {
     "type": "error",
+    "name": "RateTooLarge",
+    "inputs": [
+      {
+        "name": "rate",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "SignatureRecoveryFailed",
     "inputs": []
   },
@@ -695,6 +780,17 @@
         "name": "id",
         "type": "bytes32",
         "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnsupportedPayVersion",
+    "inputs": [
+      {
+        "name": "payVersion",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ]
   },
@@ -979,6 +1075,19 @@
     "stateMutability": "view"
   },
   {
+    "type": "function",
+    "name": "sweepTerminatedRails",
+    "inputs": [
+      {
+        "name": "dataSetIds",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
     "type": "event",
     "name": "CDNPaymentRailsToppedUp",
     "inputs": [
@@ -1008,6 +1117,31 @@
       },
       {
         "name": "totalCacheMissLockup",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "CDNPaymentRailsToppedUpV2",
+    "inputs": [
+      {
+        "name": "dataSetId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "cdnAmountAdded",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "cacheMissAmountAdded",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1290,6 +1424,17 @@
   },
   {
     "type": "error",
+    "name": "DataSetIdTooLarge",
+    "inputs": [
+      {
+        "name": "dataSetId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "DataSetNotAbandoned",
     "inputs": [
       {
@@ -1523,6 +1668,27 @@
         "internalType": "bytes32"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "UnexpectedRailCount",
+    "inputs": [
+      {
+        "name": "expected",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "actual",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnsortedDataSetIds",
+    "inputs": []
   },
   {
     "type": "error",
@@ -2196,6 +2362,45 @@
   },
   {
     "type": "function",
+    "name": "settleRail",
+    "inputs": [
+      {
+        "name": "railId",
+        "type": "uint256",
+        "internalType": "RailId"
+      },
+      {
+        "name": "prevSettledEpoch",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "settledUpTo",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "prevBalance",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "addsBalance",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "script",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "validatePayment",
     "inputs": [
       {
@@ -2549,6 +2754,11 @@
             "name": "pricePerTiBPerMonth",
             "type": "uint96",
             "internalType": "uint96"
+          },
+          {
+            "name": "payVersion",
+            "type": "uint8",
+            "internalType": "uint8"
           }
         ]
       },
@@ -2588,6 +2798,11 @@
             "name": "pricePerTiBPerMonth",
             "type": "uint96",
             "internalType": "uint96"
+          },
+          {
+            "name": "payVersion",
+            "type": "uint8",
+            "internalType": "uint8"
           }
         ]
       }
@@ -2629,6 +2844,11 @@
             "name": "pricePerTiBPerMonth",
             "type": "uint96",
             "internalType": "uint96"
+          },
+          {
+            "name": "payVersion",
+            "type": "uint8",
+            "internalType": "uint8"
           }
         ]
       }
@@ -2690,6 +2910,11 @@
             "name": "pricePerTiBPerMonth",
             "type": "uint96",
             "internalType": "uint96"
+          },
+          {
+            "name": "payVersion",
+            "type": "uint8",
+            "internalType": "uint8"
           }
         ]
       }
