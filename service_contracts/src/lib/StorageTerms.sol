@@ -18,7 +18,7 @@ struct StorageTermsRecord {
     uint8 tokenDecimals;
     uint8 version;
     bool enabled;
-    uint8 payVersion;
     bytes32 salt;
     uint96 pricePerTiBPerMonth;
+    uint8 payVersion;
 }
