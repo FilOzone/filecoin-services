@@ -196,7 +196,7 @@ contract AbandonmentTest is MockFVMTest, FWSSDeployer {
         dataSetId = pdpVerifier.createDataSet{value: CLEANUP_DEPOSIT}(address(fwss), extraData);
     }
 
-    function _prepareDirectExit() private returns (uint256 id) {
+    function _preparePayV2Proof() private returns (uint256 id) {
         bytes32 terms = fwss.registerStorageTerms(
             StorageTerms({
                 token: address(usdfc),
@@ -227,6 +227,10 @@ contract AbandonmentTest is MockFVMTest, FWSSDeployer {
         vm.roll(challenge);
         vm.fee(1);
         RANDOMNESS_PRECOMPILE.mockBeaconRandomness(challenge, challenge);
+    }
+
+    function _prepareDirectExit() private returns (uint256 id) {
+        id = _preparePayV2Proof();
         vm.prank(client);
         OperatorLibrary.terminateRailBy(filecoinPayV2, address(fwss), sp, LibRailsV2.pdpRailNonce(id), address(usdfc));
     }
@@ -278,6 +282,42 @@ contract AbandonmentTest is MockFVMTest, FWSSDeployer {
         assertFalse(fwss.provenPeriods(id, 0));
         assertEq(fwss.getDataSet(id).pdpEndEpoch, vm.getBlockNumber());
         _checkDeletionWindow(id, vm.getBlockNumber());
+    }
+
+    function testRotatedWorkerRunsAPayV2DataSetToDeletion() public {
+        uint256 id = _preparePayV2Proof();
+        address newWorker = makeAddr("newWorker");
+        vm.deal(newWorker, 10 ether);
+        vm.prank(sp);
+        serviceProviderRegistry.changeServiceProvider(1, newWorker);
+
+        uint256 beforeProof = vm.snapshotState();
+        vm.expectRevert("Only the storage provider can prove possession");
+        vm.prank(sp);
+        pdpVerifier.provePossession{value: 1 ether}(id, _zeroPieceProofs());
+        assertTrue(vm.revertToState(beforeProof));
+
+        vm.startPrank(newWorker);
+        pdpVerifier.provePossession{value: 1 ether}(id, _zeroPieceProofs());
+        assertTrue(fwss.provenThisPeriod(id), "the new worker proves");
+        _makeSignaturePass(client);
+        pdpVerifier.schedulePieceDeletions(id, new uint256[](1), abi.encode(FAKE_SIG));
+
+        fwss.terminateService(id, "");
+        uint256 end = fwss.getDataSet(id).pdpEndEpoch;
+        assertEq(end, vm.getBlockNumber() + DEFAULT_LOCKUP_PERIOD, "the new worker gives notice");
+        vm.stopPrank();
+
+        vm.roll(end);
+        vm.prank(keeper);
+        fwss.terminateService(id, "");
+        assertGt(filecoinPayV2.balanceOf(sp, uint256(uint160(address(usdfc)))), 0, "the recorded payee is paid");
+
+        vm.startPrank(newWorker);
+        pdpVerifier.deleteDataSet(id, "");
+        assertTrue(pdpVerifier.cleanupPieces(id, 1));
+        vm.stopPrank();
+        _assertDataSetCleared(id);
     }
 
     function _checkDeletionWindow(uint256 id, uint256 activity) private {
