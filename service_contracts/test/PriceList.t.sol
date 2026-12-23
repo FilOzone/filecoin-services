@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 pragma solidity ^0.8.20;
 
-import {FilecoinWarmStorageServiceTest} from "./FilecoinWarmStorageService.t.sol";
+import {FilecoinWarmStorageServiceFixture} from "./helpers/FilecoinWarmStorageServiceFixture.sol";
 import {PriceList} from "../src/lib/PriceList.sol";
 import {
     ADD_PIECES_BASE_FEE,
@@ -24,7 +24,7 @@ import {
 /// @notice Round-trip the on-chain getPriceList() against the underlying constants.
 /// @dev If this test fails, the assembler in PriceListUSDFC.sol drifted from the constants —
 ///      every constant should be wired through the struct exactly once.
-contract PriceListTest is FilecoinWarmStorageServiceTest {
+contract PriceListTest is FilecoinWarmStorageServiceFixture {
     function test_getPriceList_token() public view {
         PriceList memory list = pdpServiceWithPayments.getPriceList();
         assertEq(address(list.token), address(mockUSDFC), "token should equal FWSS usdfcTokenAddress");

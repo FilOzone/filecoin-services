@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 pragma solidity ^0.8.20;
 
-import {FilecoinWarmStorageServiceTest} from "./FilecoinWarmStorageService.t.sol";
+import {FilecoinWarmStorageServiceFixture} from "./helpers/FilecoinWarmStorageServiceFixture.sol";
 import {stdError} from "forge-std/StdError.sol";
 import {Cids} from "@pdp/Cids.sol";
+import {IFilecoinWarmStorageService} from "../src/interfaces/IFilecoinWarmStorageService.sol";
 import {DataSetInfoView} from "../src/lib/FWSSViewTypes.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {Errors} from "../src/Errors.sol";
@@ -21,7 +22,7 @@ import {
     TERMINATE_FEE
 } from "../src/lib/PriceListUSDFC.sol";
 
-contract OpFeesTest is FilecoinWarmStorageServiceTest {
+contract OpFeesTest is FilecoinWarmStorageServiceFixture {
     uint256 constant PIECE_HEIGHT = 4;
     uint256 constant PIECE_LEAVES = 1 << PIECE_HEIGHT;
     // Minimum N such that pending = CREATE_DATA_SET_FEE + ADD_PIECES_BASE_FEE + N * ADD_PIECES_PER_PIECE_FEE
@@ -252,7 +253,10 @@ contract OpFeesTest is FilecoinWarmStorageServiceTest {
     function test_terminateFee_notChargedOnPayerDirectCall() public {
         (uint256 dataSetId,,,,) = _createDataSetWithPiece();
 
-        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        uint96 reserveBefore = info.lifecycleReserveBalance;
+        (, uint256 spFundsBefore,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(info.pendingOneTimePayments, 0);
 
         vm.prank(client);
         pdpServiceWithPayments.terminateService(dataSetId);
@@ -260,12 +264,20 @@ contract OpFeesTest is FilecoinWarmStorageServiceTest {
         assertEq(
             pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0, "no fee on payer direct termination"
         );
+
+        info = pdpServiceWithPayments.getDataSet(dataSetId);
+        assertEq(info.lifecycleReserveBalance, reserveBefore, "reserve unchanged without terminate fee");
+        (, uint256 spFundsAfter,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(spFundsAfter, spFundsBefore, "SP funds unchanged without terminate fee");
     }
 
     function test_terminateFee_notChargedOnSpInitiated() public {
         (uint256 dataSetId,,,,) = _createDataSetWithPiece();
 
-        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        uint96 reserveBefore = info.lifecycleReserveBalance;
+        (, uint256 spFundsBefore,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(info.pendingOneTimePayments, 0);
 
         vm.prank(sp1);
         pdpServiceWithPayments.terminateService(dataSetId);
@@ -273,6 +285,11 @@ contract OpFeesTest is FilecoinWarmStorageServiceTest {
         assertEq(
             pdpServiceWithPayments.getDataSet(dataSetId).pendingOneTimePayments, 0, "no fee on SP-initiated termination"
         );
+
+        info = pdpServiceWithPayments.getDataSet(dataSetId);
+        assertEq(info.lifecycleReserveBalance, reserveBefore, "reserve unchanged without terminate fee");
+        (, uint256 spFundsAfter,,) = payments.getAccountInfoIfSettled(mockUSDFC, sp1);
+        assertEq(spFundsAfter, spFundsBefore, "SP funds unchanged without terminate fee");
     }
 
     function testFuzz_terminateLegacyRate_flushesPendingFees(bool payerInitiated, bool underfunded) public {
@@ -687,6 +704,8 @@ contract OpFeesTest is FilecoinWarmStorageServiceTest {
         uint256 amount = (uint256(1) << 97) | topUp;
         uint96 expectedBalance = info.lifecycleReserveBalance + uint96(topUp);
 
+        vm.expectEmit(address(pdpServiceWithPayments));
+        emit IFilecoinWarmStorageService.LifecycleReserveToppedUp(dataSetId, topUp, expectedBalance);
         vm.prank(client);
         pdpServiceWithPayments.topUpLifecycleReserve(dataSetId, amount);
 

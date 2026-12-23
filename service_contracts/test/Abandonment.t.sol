@@ -5,6 +5,7 @@ import {MockFVMTest} from "@fvm-solidity/mocks/MockFVMTest.sol";
 import {MyERC1967Proxy} from "@pdp/ERC1967Proxy.sol";
 import {MerkleVerify} from "@pdp/Proofs.sol";
 import {IPDPTypes} from "@pdp/interfaces/IPDPTypes.sol";
+import {IServiceProviderWorkerRegistry} from "@pdp/interfaces/IServiceProviderWorkerRegistry.sol";
 import {OperatorLibrary} from "@filecoin-pay-v2/lib/Operator.sol";
 import {CREATE_RAIL} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {LibRailsV2} from "../src/lib/LibRailsV2.sol";
@@ -79,17 +80,17 @@ contract AbandonmentTest is MockFVMTest, FWSSDeployer {
         filecoinPayV2 = new FilecoinPayV2(IWFIL(address(0)), address(usdfc));
         sessionKeyRegistry = new SessionKeyRegistry();
 
-        // Deploy real PDPVerifier as a proxy
-        PDPVerifier pdpVerifierImpl = new PDPVerifier(1, 0);
-        MyERC1967Proxy pdpProxy =
-            new MyERC1967Proxy(address(pdpVerifierImpl), abi.encodeCall(PDPVerifier.initialize, ()));
-        pdpVerifier = PDPVerifier(address(pdpProxy));
-
-        // Deploy ServiceProviderRegistry
+        // Deploy ServiceProviderRegistry before PDPVerifier; the verifier pins it in the constructor.
         ServiceProviderRegistry registryImpl = new ServiceProviderRegistry(1);
         MyERC1967Proxy regProxy =
             new MyERC1967Proxy(address(registryImpl), abi.encodeCall(ServiceProviderRegistry.initialize, ()));
         serviceProviderRegistry = ServiceProviderRegistry(address(regProxy));
+
+        PDPVerifier pdpVerifierImpl =
+            new PDPVerifier(1, 0, IServiceProviderWorkerRegistry(address(serviceProviderRegistry)));
+        MyERC1967Proxy pdpProxy =
+            new MyERC1967Proxy(address(pdpVerifierImpl), abi.encodeCall(PDPVerifier.initialize, ()));
+        pdpVerifier = PDPVerifier(address(pdpProxy));
 
         // Register SP
         PDPOffering.Schema memory offering = PDPOffering.Schema({

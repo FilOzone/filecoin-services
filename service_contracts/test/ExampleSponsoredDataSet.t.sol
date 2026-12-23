@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import {MockFVMTest} from "@fvm-solidity/mocks/MockFVMTest.sol";
 import {Cids} from "@pdp/Cids.sol";
+import {IServiceProviderWorkerRegistry} from "@pdp/interfaces/IServiceProviderWorkerRegistry.sol";
 import {PDPVerifier} from "@pdp/PDPVerifier.sol";
 import {MyERC1967Proxy} from "@pdp/ERC1967Proxy.sol";
 import {SessionKeyRegistry} from "@session-key-registry/SessionKeyRegistry.sol";
@@ -80,7 +81,7 @@ contract ExampleSponsoredDataSetTest is MockFVMTest, FWSSDeployer {
             address(new MyERC1967Proxy(address(registryImpl), abi.encodeCall(ServiceProviderRegistry.initialize, ())))
         );
 
-        PDPVerifier pdpImpl = new PDPVerifier(1, 0);
+        PDPVerifier pdpImpl = new PDPVerifier(1, 0, IServiceProviderWorkerRegistry(address(serviceProviderRegistry)));
         pdpVerifier =
             PDPVerifier(address(new MyERC1967Proxy(address(pdpImpl), abi.encodeCall(PDPVerifier.initialize, ()))));
 
@@ -314,6 +315,27 @@ contract ExampleSponsoredDataSetTest is MockFVMTest, FWSSDeployer {
         (ExampleSponsoredDataSet dataSet,) = _setupDataSet(100 * 10 ** token.decimals());
         vm.expectRevert(abi.encodeWithSelector(ExampleSponsoredDataSet.NotCurator.selector, curator, address(this)));
         dataSet.finalize();
+    }
+
+    function testInitDataSetRevertsIfCuratorIsZero() public {
+        string[] memory emptyKeys = new string[](0);
+        string[] memory emptyValues = new string[](0);
+        vm.expectRevert(ExampleSponsoredDataSetFactory.ZeroCurator.selector);
+        factory.initDataSet(payee, emptyKeys, emptyValues, address(0), beneficiary);
+    }
+
+    function testInitializeRevertsIfAlreadyInitialized() public {
+        string[] memory emptyKeys = new string[](0);
+        string[] memory emptyValues = new string[](0);
+        ExampleSponsoredDataSet dataSet = factory.initDataSet(payee, emptyKeys, emptyValues, curator, beneficiary);
+        vm.expectRevert(ExampleSponsoredDataSet.AlreadyInitialized.selector);
+        dataSet.initialize(address(1), address(this), address(this));
+    }
+
+    function testImplementationCannotBeInitialized() public {
+        ExampleSponsoredDataSet implementation = factory.IMPLEMENTATION();
+        vm.expectRevert(ExampleSponsoredDataSet.AlreadyInitialized.selector);
+        implementation.initialize(address(1), address(this), address(this));
     }
 
     function testReleaseRevertsIfNotBound() public {

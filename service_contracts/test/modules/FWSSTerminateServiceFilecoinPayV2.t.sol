@@ -327,6 +327,80 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _assertNoV1TerminationEvent();
     }
 
+    function testOnlyTheCurrentWorkerActsForTheProviderAfterRotation() public {
+        address newWorker = makeAddr("newWorker");
+        uint256 providerId = pdpServiceWithPayments.getDataSet(dataSetId).providerId;
+        vm.prank(serviceProvider);
+        serviceProviderRegistry.changeServiceProvider(providerId, newWorker);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Errors.CallerNotPayerOrPayee.selector, dataSetId, payer, serviceProvider, serviceProvider
+            )
+        );
+        vm.prank(serviceProvider);
+        pdpServiceWithPayments.terminateService(dataSetId, "");
+
+        uint256 snapshot = vm.snapshotState();
+        makeSignaturePass(payer);
+        vm.prank(newWorker);
+        pdpServiceWithPayments.terminateService(dataSetId, abi.encode(FAKE_SIGNATURE));
+        assertFalse(_railExists(pdpRailId), "the new worker closes with consent");
+        assertTrue(vm.revertToState(snapshot));
+
+        uint256 end = vm.getBlockNumber() + DEFAULT_LOCKUP_PERIOD;
+        vm.prank(newWorker);
+        pdpServiceWithPayments.terminateService(dataSetId, "");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, end, "the new worker gives notice");
+
+        makeSignaturePass(payer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Errors.CallerNotServiceProvider.selector, dataSetId, serviceProvider, serviceProvider
+            )
+        );
+        vm.prank(serviceProvider);
+        pdpServiceWithPayments.terminateService(dataSetId, abi.encode(FAKE_SIGNATURE));
+
+        // Finalizing stays open to anyone, so it needs no worker lookup.
+        vm.roll(end);
+        vm.expectCall(
+            address(serviceProviderRegistry),
+            abi.encodeWithSelector(serviceProviderRegistry.isAuthorizedWorker.selector),
+            0
+        );
+        _finalize();
+        assertFalse(_railExists(pdpRailId), "notice finalized");
+    }
+
+    function testRetargetPayeeRevertsWithoutCallingPay() public {
+        address newPayee = makeAddr("newPayee");
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        serviceProviderRegistry.changePayee(info.providerId, newPayee);
+
+        vm.expectCall(address(filecoinPayV2), bytes(""), 0);
+        vm.expectCall(address(payments), bytes(""), 0);
+        vm.expectRevert(abi.encodeWithSelector(Errors.UnsupportedPayVersion.selector, PAY_VERSION_FILECOIN_PAY_V2));
+        vm.prank(serviceProvider);
+        pdpServiceWithPayments.retargetDataSetPayee(dataSetId);
+    }
+
+    function testPayV2RailsKeepWorkingAfterTheRegistryPayeeChanges() public {
+        address newPayee = makeAddr("newPayee");
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
+        serviceProviderRegistry.changePayee(info.providerId, newPayee);
+
+        _addPieces(dataSetId, 1);
+        _startAndProveFirstPeriod();
+        uint256 earnedBefore = _balance(serviceProvider);
+        _terminateByConsent(dataSetId);
+
+        assertFalse(_railExists(pdpRailId), "the rail closes under its original id");
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).payee, serviceProvider, "payee unchanged");
+        assertGt(_balance(serviceProvider), earnedBefore, "the original payee is paid");
+        assertEq(_balance(newPayee), 0, "the new payee is not paid on this rail");
+    }
+
     function testProviderNoticeLateDirectExitClearsLocksOnce() public {
         uint256 end = _giveNotice();
         _payerEndsRail(dataSetId);

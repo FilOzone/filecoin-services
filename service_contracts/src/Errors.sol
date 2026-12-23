@@ -219,6 +219,9 @@ library Errors {
     /// @param v The actual v value provided
     error UnsupportedSignatureV(uint8 v);
 
+    /// @notice Signature recovers to the zero address, i.e. to no signer
+    error SignatureRecoveryFailed();
+
     /// @notice The epoch range is invalid
     /// @notice Will be emitted if any of the following conditions is NOT met:
     /// @notice 1. fromEpoch must be less than toEpoch
@@ -373,4 +376,15 @@ library Errors {
     /// @notice The storage terms' payment version is unknown or not supported by this operation
     /// @param payVersion The payment version of the storage terms
     error UnsupportedPayVersion(uint8 payVersion);
+
+    /// @notice The data set payee already matches the registry payee
+    /// @param dataSetId The data set ID
+    /// @param payee The current payee
+    error DataSetPayeeAlreadyCurrent(uint256 dataSetId, address payee);
+
+    /// @notice Only the registry worker may call this function
+    /// @param dataSetId The data set ID
+    /// @param expectedWorker The current registry worker
+    /// @param caller The caller address
+    error CallerNotProviderWorker(uint256 dataSetId, address expectedWorker, address caller);
 }

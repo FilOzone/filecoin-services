@@ -193,8 +193,10 @@ library LibSignatureVerification {
 
         require(v == 27 || v == 28, Errors.UnsupportedSignatureV(originalV));
 
-        // Recover and return the address
-        return ecrecover(messageHash, v, r, s);
+        // ecrecover returns address(0) for a signature that recovers to no key
+        address signer = ecrecover(messageHash, v, r, s);
+        require(signer != address(0), Errors.SignatureRecoveryFailed());
+        return signer;
     }
 
     // ============================================================================

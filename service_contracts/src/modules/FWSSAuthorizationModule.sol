@@ -8,6 +8,7 @@ import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {Errors} from "../Errors.sol";
+import {ServiceProviderRegistry} from "../ServiceProviderRegistry.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 import {
     MAX_KEY_LENGTH,
@@ -45,20 +46,28 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
 
     FilecoinPayV1 internal immutable paymentContract;
     SessionKeyRegistry public immutable sessionKeyRegistry;
+    ServiceProviderRegistry internal immutable serviceProviderRegistry;
 
     /// @notice Configures the immutable dependencies used by payer-authorized operations.
     /// @param _paymentsContractAddress The FilecoinPay contract holding the FWSS rails.
     /// @param _pdpVerifierAddress The PDP verifier authorized to invoke FWSS callbacks.
+    /// @param _serviceProviderRegistry The registry used to authorize workers for a recorded provider.
     /// @param _sessionKeyRegistry The registry used to verify payer signatures.
     /// @param _filecoinPayV2Address The FilecoinPayV2 contract that FWSS rails move to.
     constructor(
         address _paymentsContractAddress,
         address _pdpVerifierAddress,
+        ServiceProviderRegistry _serviceProviderRegistry,
         SessionKeyRegistry _sessionKeyRegistry,
         address _filecoinPayV2Address
     ) FWSSPDPVerifier(_pdpVerifierAddress) FWSSFilecoinPayV2(_filecoinPayV2Address) {
         require(_paymentsContractAddress != address(0), Errors.ZeroAddress(Errors.AddressField.FilecoinPayV1));
         paymentContract = FilecoinPayV1(_paymentsContractAddress);
+        require(
+            _serviceProviderRegistry != ServiceProviderRegistry(address(0)),
+            Errors.ZeroAddress(Errors.AddressField.ServiceProviderRegistry)
+        );
+        serviceProviderRegistry = _serviceProviderRegistry;
         require(
             _sessionKeyRegistry != SessionKeyRegistry(address(0)),
             Errors.ZeroAddress(Errors.AddressField.SessionKeyRegistry)
@@ -272,16 +281,16 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         require(!v1 || end == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
         bool finalize = end != 0 && block.number >= end;
 
+        address registration = info.serviceProvider;
+        bool callerIsWorker = !finalize && serviceProviderRegistry.isAuthorizedWorker(registration, msg.sender);
+
         address approver;
         bool immediateTermination = extraData.length > 0;
         if (finalize) {
             // Anyone may finish an elapsed V2 notice without a signature or another charge.
             require(!immediateTermination, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
         } else if (immediateTermination) {
-            require(
-                msg.sender == info.serviceProvider,
-                Errors.CallerNotServiceProvider(dataSetId, info.serviceProvider, msg.sender)
-            );
+            require(callerIsWorker, Errors.CallerNotServiceProvider(dataSetId, registration, msg.sender));
             require(
                 extraData.length <= MAX_TERMINATE_SERVICE_EXTRA_DATA_SIZE,
                 Errors.ExtraDataTooLarge(extraData.length, MAX_TERMINATE_SERVICE_EXTRA_DATA_SIZE)
@@ -290,8 +299,8 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
             approver = verifyTerminateServiceSignature(info.payer, dataSetId, signature);
         } else {
             require(
-                msg.sender == info.payer || msg.sender == info.serviceProvider,
-                Errors.CallerNotPayerOrPayee(dataSetId, info.payer, info.serviceProvider, msg.sender)
+                msg.sender == info.payer || callerIsWorker,
+                Errors.CallerNotPayerOrPayee(dataSetId, info.payer, registration, msg.sender)
             );
             approver = msg.sender;
         }
