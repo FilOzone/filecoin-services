@@ -7,8 +7,8 @@ import {MODIFY_RAILS} from "@filecoin-pay-v2/lib/Permissions.sol";
 import {FLAG_CALLBACK, RailId, RailIdLibrary, Stream, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {Errors} from "../Errors.sol";
+import {LibProving} from "./LibProving.sol";
 import {RailRateUpdated, CDNServiceTerminated} from "./LibRails.sol";
-import {PAY_VERSION_FILECOIN_PAY_V2} from "./StorageTerms.sol";
 import {LibStorageTerms} from "./LibStorageTerms.sol";
 import {StoragePricing} from "./StoragePricing.sol";
 import {
@@ -25,6 +25,18 @@ import {FWSSStorage} from "../storage/FWSSStorage.sol";
 /// @param cdnAmountAdded Amount locked on the CDN rail
 /// @param cacheMissAmountAdded Amount locked on the cache-miss rail
 event CDNPaymentRailsToppedUpV2(uint256 indexed dataSetId, uint256 cdnAmountAdded, uint256 cacheMissAmountAdded);
+
+/// @notice How a FilecoinPayV2 PDP rail settlement over (fromEpoch, toEpoch] was arbitrated
+/// @param held The rail's whole held payment after this settlement
+event PDPPaymentSettled(
+    uint256 indexed dataSetId,
+    uint256 indexed railId,
+    uint256 fromEpoch,
+    uint256 toEpoch,
+    uint256 payout,
+    uint256 refund,
+    uint256 held
+);
 
 /// @title LibRailsV2
 /// @notice FilecoinPayV2 rail operations inlined into the FWSS modules.
@@ -169,6 +181,29 @@ library LibRailsV2 {
         return RailIdLibrary.getRail(IExtsload(address(payments)), RailId.wrap(info.pdpRailId));
     }
 
+    /// @notice Resolves only the payment held from a previous settlement before closing a PDP rail.
+    /// @dev Pay skips the callback if settlement cannot advance. Resolve the hold before closing either way.
+    function resolveHeldPayment(
+        uint256 dataSetId,
+        FWSSStorage.DataSetInfo storage info,
+        StreamState memory rail,
+        mapping(uint256 => uint256) storage provenPeriods,
+        uint256 activationEpoch,
+        uint256 provingPeriod
+    ) internal returns (uint256 payout, uint256 refund) {
+        uint256 locked = info.lifecycleReserveBalance + info.pdpRateLockup;
+        if (rail.available > locked) {
+            uint256 held = rail.available - locked;
+            uint256 epoch = rail.settledUpTo;
+            if (LibProving.isEpochProven(provenPeriods, activationEpoch, epoch, provingPeriod)) {
+                payout = held;
+            } else {
+                refund = held;
+            }
+            emit PDPPaymentSettled(dataSetId, info.pdpRailId, epoch, epoch, payout, refund, 0);
+        }
+    }
+
     /// @notice Releases earlier held payment and charges the fee or notice before Pay settles and closes the rail.
     /// @dev TERMINATERAIL pays outstanding debt from the remaining lock and refunds the rest.
     function closePdpRail(
@@ -203,25 +238,6 @@ library LibRailsV2 {
 
         endPdpPayment(info);
         return true;
-    }
-
-    /// @notice Checks all rails before deletion, including a PDP rail whose notice has elapsed.
-    function requireRailsClosed(FilecoinPayV2 payments, uint256 dataSetId, FWSSStorage.DataSetInfo storage info)
-        internal
-    {
-        bool hasCDN = info.cdnRailId != 0;
-        ScriptBuilder script = newScript().extsload(bytes32(info.pdpRailId));
-        if (hasCDN) script = script.extsload(bytes32(info.cdnRailId)).extsload(bytes32(info.cacheMissRailId));
-        bytes32[] memory rails = payments.executeScript(MODIFY_RAILS, script.build());
-
-        // Pay deletes the entire stream word on termination. An active rail always has a nonzero settled epoch.
-        bool pdpClosed = rails[0] == bytes32(0);
-        require(pdpClosed || info.pdpEndEpoch != 0, Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2));
-        require(pdpClosed, Errors.PaymentRailsNotFinalized(dataSetId, info.pdpEndEpoch));
-        require(
-            !hasCDN || (rails[1] == bytes32(0) && rails[2] == bytes32(0)),
-            Errors.UnsupportedPayVersion(PAY_VERSION_FILECOIN_PAY_V2)
-        );
     }
 
     /// @notice Clears the local locks after the PDP rail has closed.
@@ -322,9 +338,8 @@ library LibRailsV2 {
         emit CDNPaymentRailsToppedUpV2(dataSetId, cdnLock, cacheMissLock);
     }
 
-    /// @notice Terminates the data set's CDN rails. Unlike FilecoinPayV1, termination leaves no lockup period: each
-    ///         rail's whole locked balance returns to the payer at once.
-    /// @dev The payer can terminate either rail without FWSS, so a rail already gone is skipped, as on FilecoinPayV1.
+    /// @notice Closes all remaining CDN rails in one script and returns their unused locks to the payer.
+    /// @dev Skips rails the payer already closed. A failure to close either active rail reverts the entire operation.
     /// @param payments The FilecoinPayV2 contract instance
     /// @param dataSetId The data set the rail nonces derive from
     /// @param token The rails' currency; address(0) is native FIL
@@ -340,23 +355,34 @@ library LibRailsV2 {
         address filBeamBeneficiaryAddress
     ) internal {
         uint64 nonce = uint64(dataSetId);
-        _tryTerminateRail(payments, token, payer, payee, nonce);
-        _tryTerminateRail(payments, token, payer, filBeamBeneficiaryAddress, nonce);
+        uint256 cacheMissRailId = railId(payer, payee, token, nonce);
+        uint256 cdnRailId = railId(payer, filBeamBeneficiaryAddress, token, nonce);
+        (bool cacheMissActive, bool cdnActive) = _getActiveCDNRails(payments, cacheMissRailId, cdnRailId);
 
-        emit CDNServiceTerminated(
-            msg.sender,
-            dataSetId,
-            railId(payer, payee, token, nonce),
-            railId(payer, filBeamBeneficiaryAddress, token, nonce)
-        );
+        if (cacheMissActive || cdnActive) {
+            ScriptBuilder script = newScript().setToken(token);
+            if (cacheMissActive) script = script.setRail(payer, payee, nonce).terminateRail();
+            if (cdnActive) script = script.setRail(payer, filBeamBeneficiaryAddress, nonce).terminateRail();
+            payments.executeScript(MODIFY_RAILS, script.build());
+        }
+
+        emit CDNServiceTerminated(msg.sender, dataSetId, cacheMissRailId, cdnRailId);
     }
 
-    // A single script would revert both closes if the payer already ended one rail.
-    function _tryTerminateRail(FilecoinPayV2 payments, address token, address payer, address recipient, uint64 nonce)
+    /// @notice Reads both CDN rails in one FilecoinPayV2 script to determine which remain open.
+    /// @dev FilecoinPayV2 clears the entire stream word on termination.
+    /// @param payments The FilecoinPayV2 contract instance
+    /// @param cacheMissRailId The cache-miss rail ID
+    /// @param cdnRailId The CDN rail ID
+    /// @return cacheMissActive Whether the cache-miss rail is open
+    /// @return cdnActive Whether the CDN rail is open
+    function _getActiveCDNRails(FilecoinPayV2 payments, uint256 cacheMissRailId, uint256 cdnRailId)
         private
+        returns (bool cacheMissActive, bool cdnActive)
     {
-        bytes memory script = newScript().setToken(token).setRail(payer, recipient, nonce).terminateRail().build();
-        try payments.executeScript(MODIFY_RAILS, script) {} catch {}
+        ScriptBuilder script = newScript().extsload(bytes32(cacheMissRailId)).extsload(bytes32(cdnRailId));
+        bytes32[] memory rails = payments.executeScript(MODIFY_RAILS, script.build());
+        return (rails[0] != bytes32(0), rails[1] != bytes32(0));
     }
 
     /// @notice Derives the id of a rail this contract operates

@@ -614,6 +614,13 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         return abi.encodeWithSignature("executeScript(uint256,bytes)", MODIFY_RAILS, script);
     }
 
+    function _terminateBothRailsCall(uint256 dataSetId) private view returns (bytes memory) {
+        bytes memory script = newScript().setToken(address(mockUSDFC))
+            .setRail(payer, serviceProvider, uint64(dataSetId)).terminateRail()
+            .setRail(payer, filBeamBeneficiary, uint64(dataSetId)).terminateRail().build();
+        return abi.encodeWithSignature("executeScript(uint256,bytes)", MODIFY_RAILS, script);
+    }
+
     function testTopUpCDNRevertsOnTerminatedFilecoinPayV2Rail() public {
         (uint256 dataSetId,) = _createCdnDataSet();
 
@@ -677,8 +684,7 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         uint256 beneficiaryBalanceBefore = _usdfcBalanceOf(filBeamBeneficiary);
         uint256 payeeBalanceBefore = _usdfcBalanceOf(serviceProvider);
 
-        vm.expectCall(address(filecoinPayV2), _terminateRailCall(dataSetId, serviceProvider), 1);
-        vm.expectCall(address(filecoinPayV2), _terminateRailCall(dataSetId, filBeamBeneficiary), 1);
+        vm.expectCall(address(filecoinPayV2), _terminateBothRailsCall(dataSetId), 1);
         vm.expectCall(address(payments), abi.encodePacked(payments.terminateRail.selector), 0);
         vm.expectEmit(address(pdpServiceWithPayments));
         emit CDNServiceTerminated(filBeamController, dataSetId, info.cacheMissRailId, info.cdnRailId);
@@ -765,18 +771,28 @@ contract FWSSDataSetModuleFilecoinPayV2Test is FilecoinWarmStorageServiceFixture
         _assertCDNMetadataRemoved(dataSetId);
     }
 
-    function testTerminateCDNServiceStillClosesCdnWhenCacheMissCallReverts() public {
+    function testTerminateCDNServiceKeepsMetadataAndRailsForRetryWhenCloseReverts() public {
         (uint256 dataSetId, DataSetInfoView memory info) = _createCdnDataSet();
+        bytes32 withCDN = _withCDNValue(dataSetId);
         vm.mockCallRevert(
             address(filecoinPayV2),
-            _terminateRailCall(dataSetId, serviceProvider),
+            _terminateBothRailsCall(dataSetId),
             abi.encodeWithSelector(FilecoinPayV2.Behind.selector)
         );
 
+        vm.expectRevert(FilecoinPayV2.Behind.selector);
         vm.prank(filBeamController);
         pdpServiceWithPayments.terminateCDNService(dataSetId);
 
+        assertEq(_withCDNValue(dataSetId), withCDN);
         assertEq(_rail(info.cacheMissRailId).available, DEFAULT_CACHE_MISS_LOCKUP_AMOUNT);
+        assertEq(_rail(info.cdnRailId).available, DEFAULT_CDN_LOCKUP_AMOUNT);
+
+        vm.clearMockedCalls();
+        vm.prank(filBeamController);
+        pdpServiceWithPayments.terminateCDNService(dataSetId);
+        _assertCDNMetadataRemoved(dataSetId);
+        assertEq(filecoinPayV2.extsload(bytes32(info.cacheMissRailId)), bytes32(0));
         assertEq(filecoinPayV2.extsload(bytes32(info.cdnRailId)), bytes32(0));
     }
 

@@ -46,12 +46,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   The callback refunds funded accrual past the deadline, but FilecoinPayV2 can still pay debt through the actual close block.
   Deletion waits for the PDP rail to close.
 - FWSS detects a direct payer exit on FilecoinPayV2 during termination, proving or deletion.
-  Deletion checks the PDP and both CDN rails in a single FilecoinPayV2 script.
-  FilecoinPayV2 abandonment remains unsupported.
+- On FilecoinPayV2, `dataSetDeleted` reads both CDN rails together and closes any still open in one script.
+  Each successful close returns the unused lock to the payer immediately.
+  Deletion reverts if a rail that is still open fails to close.
+- On FilecoinPayV2, `dataSetDeleted` can close an abandoned PDP rail after inactivity when no termination is scheduled.
+  FWSS releases the lifecycle reserve and rate lock to the payer, settles only proven epochs and charges no termination fee.
+  FWSS emits `DataSetAbandoned`.
 - FWSS skips the empty proof bitmap when deleting a data set in the block that activated proving.
 - FWSS builds against FilecoinPayV2 `02d13a8`.
   FWSS runs its FilecoinPayV2 scripts under the `MODIFY_RAILS` scope and the payer still authorizes FWSS with `CREATE_RAIL`.
-  FWSS terminates the cache-miss and CDN rails in separate scripts so a revert on one rail does not block the other.
+  `terminateCDNService` closes all active CDN rails in one script. If a close fails, the transaction reverts and keeps `withCDN` for a retry.
   FilecoinPayV2 keeps 1/50 of every payout in FIL, WFIL and USDFC and 1/25 in other tokens, so the payee receives each payout less that fee, while FWSS events report the full amount.
   When the payer terminates a PDP rail on FilecoinPayV2 directly, FilecoinPayV2 skips the `settleRail` callback and pays the payee the whole rail balance, proven or not, and FWSS emits no `PDPPaymentSettled` for it.
   FilecoinPayV2's constructor now takes the WFIL and USDFC token addresses.

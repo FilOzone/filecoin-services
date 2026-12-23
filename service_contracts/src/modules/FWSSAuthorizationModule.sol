@@ -7,7 +7,6 @@ import {SessionKeyRegistry} from "@session-key-registry/SessionKeyRegistry.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
-import {LibProving} from "../lib/LibProving.sol";
 import {Errors} from "../Errors.sol";
 import {FWSSStorage} from "../storage/FWSSStorage.sol";
 import {
@@ -91,18 +90,6 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
         uint256 pdpRailId,
         uint256 cacheMissRailId,
         uint256 cdnRailId
-    );
-
-    /// @notice How a FilecoinPayV2 PDP rail settlement over (fromEpoch, toEpoch] was arbitrated
-    /// @param held The rail's whole held payment after this settlement
-    event PDPPaymentSettled(
-        uint256 indexed dataSetId,
-        uint256 indexed railId,
-        uint256 fromEpoch,
-        uint256 toEpoch,
-        uint256 payout,
-        uint256 refund,
-        uint256 held
     );
 
     /**
@@ -390,22 +377,9 @@ contract FWSSAuthorizationModule is FWSSStorage, FWSSEIP712, FWSSPDPVerifier, FW
     function _closePdpRailV2(uint256 dataSetId, DataSetInfo storage info, StreamState memory rail, uint256 charge)
         private
     {
-        // Pay skips the callback if settlement cannot advance. Resolve the previous hold in either case.
-        uint256 locked = info.lifecycleReserveBalance + info.pdpRateLockup;
-        uint256 payout;
-        uint256 refund;
-        if (rail.available > locked) {
-            uint256 held = rail.available - locked;
-            uint256 epoch = rail.settledUpTo;
-            if (LibProving.isEpochProven(
-                    provenPeriods[dataSetId], provingActivationEpoch[dataSetId], epoch, maxProvingPeriod
-                )) {
-                payout = held;
-            } else {
-                refund = held;
-            }
-            emit PDPPaymentSettled(dataSetId, info.pdpRailId, epoch, epoch, payout, refund, 0);
-        }
+        (uint256 payout, uint256 refund) = LibRailsV2.resolveHeldPayment(
+            dataSetId, info, rail, provenPeriods[dataSetId], provingActivationEpoch[dataSetId], maxProvingPeriod
+        );
 
         // End proving before the callback, but keep both locks recorded so it cannot pay them as held funds.
         LibRailsV2.recordPdpEnd(info);
