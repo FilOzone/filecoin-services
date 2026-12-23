@@ -409,7 +409,9 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
      *      current registry worker, so operators can rotate to a new worker first and pay retarget gas
      *      from that wallet (old worker spends nothing). Recipient is always registry payee. Does not
      *      terminate rails. Leaves the CDN rail unchanged. Reverts when the payer cannot cover lockup
-     *      through the current epoch.
+     *      through the current epoch. Pays the old payee for proven epochs. Epochs it cannot settle yet,
+     *      such as an open proving period, stay payable to the old payee through FilecoinPay's
+     *      `settleRail` on the old rail until the data set is deleted.
      * @param dataSetId The data set whose rails to retarget
      */
     function retargetDataSetPayee(uint256 dataSetId) external {
@@ -432,7 +434,7 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier {
             dataSetId, oldPdpRailId, oldCacheMissRailId, newPayee, info.lifecycleReserveBalance
         );
 
-        delete railToDataSet[oldPdpRailId];
+        // The old rail keeps its railToDataSet entry so validatePayment still pays its proven epochs.
         railToDataSet[newPdpRailId] = dataSetId;
         info.pdpRailId = newPdpRailId;
         info.payee = newPayee;

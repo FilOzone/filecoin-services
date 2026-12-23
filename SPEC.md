@@ -291,6 +291,10 @@ require(settledUpTo >= endEpoch, RailNotFullySettled)
 
 For well-funded payers in the immediate termination case (`lockupPeriod = 0`, so `endEpoch = block.number`), steps 1–4 can all be batched into a single transaction: `terminateService` → `settleRail` → `deleteDataSet`.
 
+**Retargeted rails are not checked**: `retargetDataSetPayee` settles the old PDP rail before replacing it, but epochs of a proving period still open at that point stay unsettled on the old rail.
+Deletion checks only the current PDP rail, and afterwards `validatePayment()` pays nothing for the old one.
+Settle every `oldPdpRailId` from the data set's `DataSetPayeeRetargeted` events before deleting it.
+
 **State cleared**: The `dataSetDeleted` callback removes `dataSetInfo`, `provingDeadlines`, `provenThisPeriod`, `provingActivationEpoch`, `railToDataSet[pdpRailId]`, the dataset's entry in `clientDataSets[payer]`, and all `dataSetMetadata` entries. `clientNonces[payer][nonce]` is **not** cleared. It is retained to prevent replay of authorization signatures.
 
 **CDN rails are not checked**: The settled-up-to requirement above and the `pdpEndEpoch` checks in the timing list both apply to the PDP rail only. FWSS does not verify CDN rail termination or settlement before allowing dataset deletion, because it does not track the CDN rails' `endEpoch` (there is no validator callback to set it). In the normal flow this is safe: CDN rails are terminated as part of the `dataSetDeleted` callback itself.
