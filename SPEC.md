@@ -177,7 +177,7 @@ Scheduling piece removals on FilecoinPayV2 pays its fee to the payee at once, wi
 Adding pieces on FilecoinPayV2 sets the PDP rail's rate, moves the rate's lockup on the rail, and pays the add fee to the payee, in one script.
 After piece removals, `nextProvingPeriod` on FilecoinPayV2 sets the PDP rail's rate for the remaining leaf count and unlocks the lockup difference, in one script with no fee.
 That grant has no rate or lockup allowance like the FilecoinPayV1 operator approval, so only FWSS's own logic bounds what it locks and charges on those rails.
-On FilecoinPayV2, `terminateCDNService` submits separate `TERMINATERAIL` scripts for the cache-miss and CDN rails.
+On FilecoinPayV2, `terminateCDNService` reads both rails together and closes the active rails in one script.
 If the payer has already closed one rail, FWSS can still close the other.
 On FilecoinPayV2, consent or payer exit ends service immediately, while provider exit starts a 30-day notice period.
 See Service Termination below.
@@ -303,7 +303,7 @@ The payer or service provider calls `terminateService` on FWSS.
 
 The lockup reset and reserve release also run when the scaled termination fee and all pending earlier fees are zero.
 
-CDN rails are not touched by `terminateService`. In the standard case they remain active through the PDP rail's 30-day lockup window; for well-funded payers in the immediate case the lockup window is zero so CDN settlement can proceed right away. When the dataset is subsequently deleted (`dataSetDeleted` callback), FWSS performs best-effort termination of CDN rails, giving FilBeam a 5-day settle window from that point. Any unsettled fixed lockup returns to the payer after the window closes.
+CDN rails are not touched by `terminateService`. In the standard case they remain active through the PDP rail's 30-day lockup window; for well-funded payers in the immediate case the lockup window is zero so CDN settlement can proceed right away. When the dataset is subsequently deleted (`dataSetDeleted` callback), FWSS performs best-effort termination of the CDN rails. FilBeam must settle usage before deletion removes the data set record. On FilecoinPayV1 the unsettled fixed lock returns to the payer when the rails are settled after their 5-day lockup period. On FilecoinPayV2 the lock returns as soon as the rail closes.
 
 Client-initiated termination of a zero-rate rail (a CDN rail called directly on FilecoinPay) is permitted because `isAccountLockupFullySettled` is trivially true when the payment rate is zero. For a non-zero-rate rail like the PDP rail, a client whose account has fallen behind on lockup settlement cannot call `FilecoinPay.terminateRail` directly. However, `terminateService` on FWSS still works for the payer, because FWSS is the caller of `terminateRail` in that path.
 
@@ -314,7 +314,7 @@ Data sets can also reach teardown without `terminateService` via the abandonment
 The service provider can submit the payer's signature to end service immediately for the scaled termination fee.
 The payer alone can end service immediately for the current rate times `DEFAULT_LOCKUP_PERIOD` (30 days).
 A scheduled removal changes that amount when the next proving period updates the rate.
-Both paths leave CDN rails for `terminateCDNService`.
+Both paths leave CDN rails for `terminateCDNService` or `dataSetDeleted`.
 
 FWSS reads the PDP rail once and resolves payment held by earlier settlements even if settlement cannot advance.
 It pays the held amount with the charge if that period was proven and unlocks it otherwise.
@@ -346,8 +346,11 @@ The payer can also terminate directly on FilecoinPayV2, bypassing the callback a
 The next `terminateService`, proof, `nextProvingPeriod` or `dataSetDeleted` that detects the missing rail clears the recorded locks without another payout.
 A proof that detects the exit must still pass the challenge and deadline checks and earns nothing.
 FWSS rejects new pieces, scheduled removals and proofs once it records the end.
-`dataSetDeleted` reverts with `UnsupportedPayVersion` for a FilecoinPayV2 data set while either of its CDN rails is live, so their lockup is not stranded; `terminateCDNService` or the payer ends them first.
-The abandonment path of `dataSetDeleted` reverts with `UnsupportedPayVersion` until it supports FilecoinPayV2.
+`dataSetDeleted` reads both CDN rails together and closes any still open in one script. Each successful close returns the remaining lock to the payer immediately. If a close fails, deletion reverts and the data set record stays.
+When an inactive data set has a live PDP rail and no termination scheduled, `dataSetDeleted` closes the PDP rail without a termination fee.
+FWSS resolves held payment according to proofs and releases the rest of the rail balance, including its locks, before termination so it cannot pay unproven debt.
+The settlement callback pays proven funded epochs and refunds other funded epochs.
+FWSS emits `DataSetAbandoned` before attempting to close the CDN rails.
 
 ### Batched detection of closed FilecoinPayV2 PDP rails
 
@@ -365,11 +368,10 @@ Call `terminateService` separately to finalize an expired notice.
 
 **FilecoinPayV2 data sets**
 
-Close the PDP rail before calling `deleteDataSet`.
+Close the PDP rail before calling `deleteDataSet`, or use the abandonment path if the data set is inactive and no termination is scheduled.
 If the provider gave notice, call `terminateService` again at or after the deadline to close a rail that is still live.
-Close any remaining CDN rails through `terminateCDNService` or directly as the payer.
-FWSS checks all configured rails in one script and rejects deletion while any rail is live.
 A closed rail needs no further settlement.
+Settle any outstanding CDN usage before deletion removes the data set record.
 
 **FilecoinPayV1 data sets**
 
@@ -411,7 +413,7 @@ Datasets with CDN support have three payment rails: a **PDP rail** for storage p
 Both CDN rails have `paymentRate = 0` and use fixed lockup for one-time payments based on usage.
 At dataset creation the cache-miss rail is seeded with **0.3 USDFC** and the CDN rail with **0.7 USDFC**.
 The **5-day lockup period** after deletion applies only to FilecoinPayV1.
-On FilecoinPayV2, FWSS requires both rails to be closed before deletion.
+On FilecoinPayV2, FWSS attempts to close each remaining CDN rail during deletion.
 
 ### Payment Models
 
@@ -440,13 +442,14 @@ FWSS tracks CDN-enabled datasets using a `withCDN` metadata key. This metadata i
 
 If CDN rails are terminated directly via FilecoinPay (bypassing FWSS), the `withCDN` metadata remains set because FWSS receives no callback. This creates an out-of-sync state where FWSS believes CDN is active but the underlying rails are terminated or finalized. Subsequent CDN operations (`topUpCDNPaymentRails`, `settleFilBeamPaymentRails`) will fail when they attempt to interact with the inactive rails.
 
-Dataset deletion clears the metadata after FWSS checks that all FilecoinPayV2 rails are closed.
+Dataset deletion clears the metadata after FWSS attempts to close any remaining CDN rails.
 
 ### Service Termination
 
 `terminateService` only affects the PDP rail.
-On FilecoinPayV1, FWSS attempts to terminate both CDN rails during dataset deletion and FilBeam has five days to settle.
-On FilecoinPayV2, `terminateCDNService` attempts to close each rail separately and returns the unused lock on each successful close to the payer.
+FilBeam must settle usage before deletion removes the data set record.
+On FilecoinPayV1, FWSS attempts to terminate both CDN rails during deletion. After normal deletion, the remaining balance returns to the payer when the rails are settled after their 5-day lockup period.
+On FilecoinPayV2, `terminateCDNService` and `dataSetDeleted` close the remaining rails together and return their unused locks to the payer. If a close fails, the transaction reverts and preserves the metadata for a retry.
 
 ## Contract Architecture
 
