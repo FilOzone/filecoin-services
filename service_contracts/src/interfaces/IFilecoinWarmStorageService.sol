@@ -175,8 +175,10 @@ interface IFilecoinWarmStorageService is
     error TooManyMetadataKeys(uint256 maxAllowed, uint256 keysLength);
     error TruncatedCleanupOp(uint256 opOffset);
     error Unauthorized(address payer, bytes32 operation, bytes32 digest, bytes signature);
+    error UnexpectedRailCount(uint256 expected, uint256 actual);
     error UnknownCleanupOp(uint256 opOffset, uint256 kind);
     error UnknownStorageTerms(bytes32 id);
+    error UnsortedDataSetIds();
     error UnsupportedExtraDataVariant(uint256 keysOffset);
     error UnsupportedPayVersion(uint8 payVersion);
     error UnsupportedSignatureV(uint8 v);
@@ -266,6 +268,7 @@ interface IFilecoinWarmStorageService is
     function sessionKeyRegistry() external view returns (SessionKeyRegistry);
     function setDataSetAuthorizer(uint256 dataSetId, address authorizer) external;
     function settleFilBeamPaymentRails(uint256 dataSetId, uint256 cdnAmount, uint256 cacheMissAmount) external;
+    function sweepTerminatedRails(uint256[] calldata dataSetIds) external;
     function terminateCDNService(uint256 dataSetId) external;
     function terminateService(uint256 dataSetId) external;
     function terminateService(uint256 dataSetId, bytes calldata extraData) external;

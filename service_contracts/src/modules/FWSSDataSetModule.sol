@@ -30,6 +30,8 @@ import {
     TERMINATE_FEE,
     TOKEN_DECIMALS
 } from "../lib/PriceListUSDFC.sol";
+import {NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {ScriptBuilder, newScript} from "@filecoin-pay-v2/lib/Script.sol";
 import {FilecoinPayV2} from "@filecoin-pay-v2/FilecoinPayV2.sol";
 import {RailIdLibrary, StreamState} from "@filecoin-pay-v2/lib/RailId.sol";
 import {DataSetAbandoned, LibRails} from "../lib/LibRails.sol";
@@ -51,6 +53,8 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
 
     error UnsupportedExtraDataVariant(uint256 keysOffset);
     error StorageTermsNotEnabled(bytes32 storageTermsId);
+    error UnsortedDataSetIds();
+    error UnexpectedRailCount(uint256 expected, uint256 actual);
     error CDNUnsupportedCurrency(address token);
 
     event DataSetStorageTermsSelected(uint256 indexed dataSetId, bytes32 indexed storageTermsId);
@@ -292,6 +296,41 @@ contract FWSSDataSetModule is EIP712Upgradeable, FWSSStorage, FWSSPDPVerifier, F
         }
         info.lifecycleReserveBalance = uint96(StoragePricing.scaleAmount(LIFECYCLE_RESERVE_TARGET, tokenDecimals));
         info.pendingOneTimePayments = uint96(StoragePricing.scaleAmount(CREATE_DATA_SET_FEE, tokenDecimals));
+    }
+
+    /// @notice Clears local payment locks for PDP rails already closed on FilecoinPayV2.
+    /// @dev Anyone can call this. A missing rail ends payment at detection or an earlier notice deadline.
+    /// @param dataSetIds Nonzero data set IDs in strictly increasing order. Unregistered IDs are ignored.
+    function sweepTerminatedRails(uint256[] calldata dataSetIds) external {
+        // Allocate before newScript: the builder appends at the free memory pointer.
+        uint256[] memory candidates = new uint256[](dataSetIds.length);
+        uint256 count;
+        uint256 previous;
+        ScriptBuilder script = newScript();
+        for (uint256 i; i < dataSetIds.length; ++i) {
+            uint256 id = dataSetIds[i];
+            require(id > previous, UnsortedDataSetIds());
+            previous = id;
+
+            DataSetInfo storage info = dataSetInfo[id];
+            uint256 railId = info.pdpRailId;
+            if (_isV1Rail(railId)) continue;
+
+            // An elapsed notice alone does not mean the locks have been cleared.
+            uint256 end = info.pdpEndEpoch;
+            if (end != 0 && end <= block.number && !LibRailsV2.hasPdpLocks(info)) continue;
+
+            candidates[count++] = id;
+            script = script.extsload(bytes32(railId));
+        }
+        if (count == 0) return;
+
+        bytes32[] memory rails = filecoinPayV2.executeScript(NONE, script.build());
+        require(rails.length == count, UnexpectedRailCount(count, rails.length));
+
+        for (uint256 i; i < count; ++i) {
+            if (rails[i] == bytes32(0)) LibRailsV2.endPdpPayment(dataSetInfo[candidates[i]]);
+        }
     }
 
     /**

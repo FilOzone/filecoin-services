@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 pragma solidity ^0.8.37;
 
+import {EXTSLOAD} from "@filecoin-pay-v2/lib/Script.sol";
+import {NONE} from "@filecoin-pay-v2/lib/Permissions.sol";
+import {FWSSDataSetModule} from "../../src/modules/FWSSDataSetModule.sol";
 import {Vm} from "forge-std/Test.sol";
 import {Cids} from "@pdp/Cids.sol";
 import {PDPListener} from "@pdp/PDPVerifier.sol";
@@ -892,10 +895,12 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         _scheduleRemoval();
         _payerEndsRail(dataSetId);
 
+        vm.expectCall(address(filecoinPayV2), bytes(""), 1);
         vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 0);
         _nextProvingPeriod(dataSetId, _deadline(1) - challengeWindow / 2, 3 * leavesPerPiece);
 
         assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
+        _sweep();
     }
 
     function testDeleteRecordsARailThePayerEndedAndClearsTheDataSet() public {
@@ -1034,5 +1039,236 @@ contract FWSSTerminateServiceFilecoinPayV2Test is FilecoinWarmStorageServiceFixt
         assertEq(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpEndEpoch, vm.getBlockNumber());
         assertFalse(_railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).pdpRailId), "PDP rail gone");
         assertTrue(_railExists(pdpServiceWithPayments.getDataSet(cdnDataSetId).cdnRailId), "CDN rail stays");
+    }
+
+    function testSweepBeforeExitLeavesProofAndRepricingReadsIntact() public {
+        _startProving();
+        vm.roll(_deadline(0) - challengeWindow / 2);
+        _sweep();
+        _scheduleRemoval();
+
+        // One read for the proof, then one read and one rate change for the new period.
+        vm.expectCall(address(filecoinPayV2), abi.encodePacked(IExtsload.extsload.selector), 2);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)"), 1);
+        _prove(dataSetId);
+        _nextProvingPeriod(dataSetId, _deadline(1) - challengeWindow / 2, 3 * leavesPerPiece);
+        assertEq(_pdpRateLockup(), _rateForLeaves(3 * leavesPerPiece) * DEFAULT_LOCKUP_PERIOD);
+    }
+
+    function testSweepThenDirectExitInActivationBlock() public {
+        _startProving();
+        _sweep();
+        _payerEndsRail(dataSetId);
+        _sweep();
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, createdAt);
+        assertEq(pdpServiceWithPayments.provingActivationEpoch(dataSetId), createdAt);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), dataSetId, "");
+        assertEq(pdpServiceWithPayments.railToDataSet(pdpRailId), 0);
+    }
+
+    function testSweepMixedBatchReadsEachPdpRailOnce() public {
+        uint256 v1 = createDataSetForClient(serviceProvider, client, new string[](0), new string[](0));
+        uint256 live = _create(false);
+        uint256 deleted = _create(false);
+        uint256 last = _create(true);
+        uint256 liveRail = pdpServiceWithPayments.getDataSet(live).pdpRailId;
+        uint256 lastRail = pdpServiceWithPayments.getDataSet(last).pdpRailId;
+        uint256 cdn = pdpServiceWithPayments.getDataSet(last).cdnRailId;
+        _payerEndsRail(dataSetId);
+        vm.roll(vm.getBlockNumber() + 10);
+        _payerEndsRail(deleted);
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), deleted, "");
+        _payerEndsRail(last);
+
+        uint256[] memory ids = new uint256[](5);
+        ids[0] = dataSetId;
+        ids[1] = v1;
+        ids[2] = live;
+        ids[3] = deleted;
+        ids[4] = last;
+
+        bytes memory script =
+            abi.encodePacked(uint8(EXTSLOAD), pdpRailId, uint8(EXTSLOAD), liveRail, uint8(EXTSLOAD), lastRail);
+        vm.expectCall(address(filecoinPayV2), bytes(""), 1);
+        vm.expectCall(address(filecoinPayV2), abi.encodeWithSignature("executeScript(uint256,bytes)", NONE, script), 1);
+        vm.recordLogs();
+        vm.prank(makeAddr("keeper"));
+        pdpServiceWithPayments.sweepTerminatedRails(ids);
+
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, vm.getBlockNumber());
+        assertEq(_pdpRateLockup(), 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(v1).pdpEndEpoch, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(live).pdpEndEpoch, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(live).lifecycleReserveBalance, TERMINATE_FEE);
+        assertEq(pdpServiceWithPayments.getDataSet(deleted).pdpRailId, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(last).pdpEndEpoch, vm.getBlockNumber());
+        assertEq(pdpServiceWithPayments.getDataSet(last).cdnRailId, cdn);
+        assertEq(pdpServiceWithPayments.railToDataSet(lastRail), last);
+    }
+
+    function _sweep() private {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = dataSetId;
+        pdpServiceWithPayments.sweepTerminatedRails(ids);
+    }
+
+    function testSweepSkipsEmptyUnknownV1AndAlreadyReconciled() public {
+        uint256 v1 = createDataSetForClient(serviceProvider, client, new string[](0), new string[](0));
+        _payerEndsRail(dataSetId);
+        _sweep();
+        vm.roll(createdAt + 1);
+
+        uint256[] memory ids = new uint256[](3);
+        ids[0] = dataSetId;
+        ids[1] = v1;
+        ids[2] = type(uint256).max;
+        vm.expectCall(address(filecoinPayV2), bytes(""), 0);
+        pdpServiceWithPayments.sweepTerminatedRails(new uint256[](0));
+        pdpServiceWithPayments.sweepTerminatedRails(ids);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, createdAt);
+    }
+
+    function testSweepRejectsZeroIdBeforeCallingPay() public {
+        _expectInvalidSweepIds(new uint256[](1));
+    }
+
+    function testSweepRejectsDuplicateIdsBeforeCallingPay() public {
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = dataSetId;
+        ids[1] = dataSetId;
+        _expectInvalidSweepIds(ids);
+    }
+
+    function testSweepRejectsDescendingIdsBeforeCallingPay() public {
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = dataSetId + 1;
+        ids[1] = dataSetId;
+        _expectInvalidSweepIds(ids);
+    }
+
+    function _expectInvalidSweepIds(uint256[] memory ids) private {
+        vm.expectCall(address(filecoinPayV2), bytes(""), 0);
+        vm.expectRevert(FWSSDataSetModule.UnsortedDataSetIds.selector);
+        pdpServiceWithPayments.sweepTerminatedRails(ids);
+    }
+
+    function testSweepRejectsFailedOrMisalignedReads() public {
+        uint256 locked = _pdpRateLockup();
+        bytes memory callData =
+            abi.encodeWithSignature("executeScript(uint256,bytes)", NONE, abi.encodePacked(uint8(EXTSLOAD), pdpRailId));
+        vm.mockCallRevert(address(filecoinPayV2), callData, abi.encodeWithSelector(FilecoinPayV2.Truncated.selector));
+        vm.expectRevert(FilecoinPayV2.Truncated.selector);
+        _sweep();
+
+        for (uint256 length; length <= 2; length += 2) {
+            vm.mockCall(address(filecoinPayV2), callData, abi.encode(new bytes32[](length)));
+            vm.expectRevert(abi.encodeWithSelector(FWSSDataSetModule.UnexpectedRailCount.selector, 1, length));
+            _sweep();
+        }
+        assertEq(_pdpRateLockup(), locked);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, 0);
+    }
+
+    function testSweepKeepsLiveRailWithZeroRateAndBalance() public {
+        vm.store(address(filecoinPayV2), bytes32(pdpRailId), bytes32(createdAt << 88));
+        _sweep();
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, TERMINATE_FEE);
+    }
+
+    function testSweepLeavesLiveNoticeForFinalization() public {
+        uint256 end = _giveNotice();
+        uint256 locked = _pdpRateLockup();
+        for (uint256 epoch = end - 1; epoch <= end + 1; ++epoch) {
+            vm.roll(epoch);
+            _sweep();
+            assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, end);
+            assertEq(_pdpRateLockup(), locked);
+            assertTrue(_railExists(pdpRailId));
+        }
+        _finalize();
+        _sweep();
+        assertFalse(_railExists(pdpRailId));
+    }
+
+    function testFuzzSweepOnlyShortensNoticeAfterDirectExit(uint256 delay, bool sameBlock) public {
+        uint256 end = _giveNotice();
+        uint256 detected = end - 1 + bound(delay, 0, 2);
+        if (sameBlock) vm.roll(detected);
+        _payerEndsRail(dataSetId);
+        vm.roll(detected);
+        _sweep();
+
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).pdpEndEpoch, detected < end ? detected : end);
+        assertEq(_pdpRateLockup(), 0);
+        assertEq(pdpServiceWithPayments.getDataSet(dataSetId).lifecycleReserveBalance, 0);
+        vm.expectRevert(abi.encodeWithSelector(Errors.DataSetPaymentAlreadyTerminated.selector, dataSetId));
+        _finalize();
+    }
+
+    function testDeleteAfterSweepEndsCDNRails() public {
+        uint256 id = _create(true);
+        DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(id);
+        _payerEndsRail(id);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        pdpServiceWithPayments.sweepTerminatedRails(ids);
+        assertTrue(_railExists(info.cacheMissRailId), "sweep leaves the cache-miss rail");
+        assertTrue(_railExists(info.cdnRailId), "sweep leaves the CDN rail");
+        uint256 payerBefore = _balance(payer);
+
+        mockPDPVerifier.deleteDataSet(PDPListener(address(pdpServiceWithPayments)), id, "");
+
+        assertFalse(_railExists(info.cacheMissRailId), "cache-miss rail closed");
+        assertFalse(_railExists(info.cdnRailId), "CDN rail closed");
+        assertEq(
+            _balance(payer),
+            payerBefore + DEFAULT_CACHE_MISS_LOCKUP_AMOUNT + DEFAULT_CDN_LOCKUP_AMOUNT,
+            "CDN locks return to the payer"
+        );
+        assertEq(pdpServiceWithPayments.getDataSet(id).pdpRailId, 0, "data set cleared");
+    }
+
+    function testSweepBeforePeriodSkipsRepricingAfterRemoval() public {
+        _startAndProveFirstPeriod();
+        _scheduleRemoval();
+        _payerEndsRail(dataSetId);
+        _sweep();
+
+        // pieceRemovalsPending sits above the two uint96 balances.
+        bytes32 slot = bytes32(uint256(keccak256(abi.encode(dataSetId, DATA_SET_INFO_SLOT))) + 10);
+        assertEq(uint256(vm.load(address(pdpServiceWithPayments), slot)) >> 192, 1);
+        vm.expectCall(address(filecoinPayV2), bytes(""), 0);
+        _nextProvingPeriod(dataSetId, _deadline(1) - challengeWindow / 2, 3 * leavesPerPiece);
+        assertEq(uint256(vm.load(address(pdpServiceWithPayments), slot)) >> 192, 0);
+        assertEq(_pdpRateLockup(), 0);
+    }
+
+    function testFuzzSweepNeverPaysAgain(bool proven, uint8 fundedEpochs, uint8 elapsed) public {
+        _startProving();
+        vm.roll(_deadline(0) - challengeWindow / 2);
+        _settle();
+        if (proven) _prove(dataSetId);
+
+        uint256 rate = _rateForLeaves(4 * leavesPerPiece);
+        uint256 heldAndLocked = _rail().available;
+        uint256 withdrawn = _balance(payer) - fundedEpochs * rate;
+        vm.prank(payer);
+        filecoinPayV2.withdraw(address(mockUSDFC), withdrawn);
+        vm.roll(vm.getBlockNumber() + elapsed);
+        uint256 earned = (elapsed < fundedEpochs ? elapsed : fundedEpochs) * rate;
+        uint256 net = afterPayV2Fee(heldAndLocked) + afterPayV2Fee(earned);
+        uint256 feesBefore = _auctionBalance();
+        _payerEndsRail(dataSetId);
+
+        for (uint256 i; i <= 2; ++i) {
+            if (i != 0) _sweep();
+            assertEq(_balance(payer), fundedEpochs * rate - earned);
+            assertEq(_balance(serviceProvider), _feesReceived() + net);
+            assertEq(_auctionBalance(), feesBefore + heldAndLocked + earned - net);
+        }
+        assertEq(_pdpRateLockup(), 0);
     }
 }
