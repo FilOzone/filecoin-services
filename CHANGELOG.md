@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ### Fixed
 
+- A provider deregistered after this upgrade keeps its worker address mapped, so another provider can no longer adopt that address to pass `isAuthorizedWorker` and act on the first provider's live data sets.
+`removeProvider` no longer deletes the provider's `addressToProviderId` entry, so every address it held keeps resolving to its now-inactive provider.
+`changeServiceProvider` rejects any address already bound to a different provider, active or soft-deleted, while still allowing rotation back to the provider's own address.
+`removeProvider()` reverts for an already-inactive provider.
+A deregistered address now resolves to its inactive record through `getProviderByAddress`, `getProviderIdByAddress` and `getProviderIdByWorkerAddress` rather than returning empty, and re-registration still clears the stale inactive entry.
+This closes an authorization gap introduced with worker rotation in 1.7.0; the fix upgrades `ServiceProviderRegistry` only.
+It does not retroactively protect an address whose mapping was already deleted by a pre-upgrade removal, nor one that was never registered; incoming-worker consent for those cases is a separate follow-up.
 - `LibSignatureVerification.recoverSigner` reverts with `SignatureRecoveryFailed()` when a signature recovers to the zero address, so FWSS never looks up `address(0)` as a session key. `ServiceProviderRegistry` already rejected this case.
 - `ExampleSponsoredDataSetFactory.initDataSet` reverts with `ZeroCurator()` for a zero curator, which had left the clone open to a second `initialize` and logged in `address(0)` as a session key. The factory's implementation contract can no longer be initialized, so it cannot be used as a migration successor.
 

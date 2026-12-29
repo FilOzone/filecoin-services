@@ -57,6 +57,11 @@ contract ServiceProviderRegistryStorage {
     mapping(uint256 providerId => mapping(ProductType productType => ServiceProduct)) public providerProducts;
 
     /// @notice Address to provider ID lookup
+    /// @dev Entries are never cleared on removal or rotation, so every current and former worker
+    ///      address keeps resolving to its provider (active or soft-deleted). This lets
+    ///      isAuthorizedWorker resolve a data-set-snapshotted worker without a second map, and stops
+    ///      another provider from adopting an address that already belongs to one. A soft-deleted
+    ///      address can still re-register: registerProvider clears a stale inactive entry first.
     mapping(address providerAddress => uint256 providerId) public addressToProviderId;
 
     /// @notice Capability values mapping for efficient lookups
@@ -73,7 +78,6 @@ contract ServiceProviderRegistryStorage {
     uint256 public activeProviderCount;
 
     /// @notice Per-provider EIP-712 nonce for payee-authorized actions
-    /// @dev Appended for upgrade safety. Former workers keep their `addressToProviderId` entries
-    ///      so `isAuthorizedWorker` can resolve from data-set-snapshotted addresses without a second map.
+    /// @dev Appended for upgrade safety.
     mapping(uint256 providerId => uint256 nonce) public providerActionNonce;
 }

@@ -458,10 +458,11 @@ contract ServiceProviderRegistry is
         require(msg.sender == payee || msg.sender == owner(), "Only payee or owner can change worker");
 
         require(newServiceProvider != address(0), "Service provider cannot be zero address");
+        // Only adopt an address that is unmapped or already belongs to this provider. Adopting an
+        // address bound to any other provider, active or soft-deleted, would let that provider
+        // resolve a data-set-snapshotted worker of the other provider through isAuthorizedWorker.
         uint256 existingProviderId = addressToProviderId[newServiceProvider];
-        if (existingProviderId != 0 && existingProviderId != providerId) {
-            require(!providers[existingProviderId].isActive, "Address already registered");
-        }
+        require(existingProviderId == 0 || existingProviderId == providerId, "Address already registered");
 
         address oldServiceProvider = providers[providerId].serviceProvider;
         require(newServiceProvider != oldServiceProvider, "Service provider unchanged");
@@ -495,6 +496,7 @@ contract ServiceProviderRegistry is
     function removeProvider() external {
         uint256 providerId = addressToProviderId[msg.sender];
         require(providerId != 0, "Provider not registered");
+        require(providers[providerId].isActive, "Provider is not active");
         require(providers[providerId].payee == msg.sender, "Only payee can remove provider");
         unchecked {
             providerActionNonce[providerId]++;
@@ -527,8 +529,10 @@ contract ServiceProviderRegistry is
             delete product.isActive;
         }
 
-        // Clear address mapping
-        delete addressToProviderId[providers[providerId].serviceProvider];
+        // Keep addressToProviderId entries so the current and former worker addresses still resolve
+        // to this (now inactive) provider. isAuthorizedWorker then returns the self-only result for a
+        // data-set-snapshotted address, and the address cannot be adopted by another provider. The
+        // address can still re-register: registerProvider clears a stale inactive mapping first.
 
         // Emit event
         emit ProviderRemoved(providerId);
@@ -707,8 +711,10 @@ contract ServiceProviderRegistry is
     }
 
     /// @notice Get provider info by address
+    /// @dev Removal keeps the address mapping, so this can return an inactive provider.
+    ///      Check `info.isActive`.
     /// @param providerAddress The address of the service provider
-    /// @return info The provider information (empty struct if not registered)
+    /// @return info The provider information (empty struct if the address has no mapping)
     function getProviderByAddress(address providerAddress) external view returns (ServiceProviderInfoView memory info) {
         uint256 providerId = addressToProviderId[providerAddress];
         if (providerId == 0) {
@@ -720,8 +726,10 @@ contract ServiceProviderRegistry is
     }
 
     /// @notice Get provider ID by address
+    /// @dev Removal keeps the address mapping, so a non-zero ID can belong to an inactive provider.
+    ///      Check `isProviderActive` or `isRegisteredProvider`.
     /// @param providerAddress The address of the service provider
-    /// @return providerId The provider ID (0 if not registered)
+    /// @return providerId The provider ID (0 if the address has no mapping)
     function getProviderIdByAddress(address providerAddress) external view returns (uint256) {
         return addressToProviderId[providerAddress];
     }
