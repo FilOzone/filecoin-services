@@ -711,10 +711,10 @@ contract ServiceProviderRegistry is
     }
 
     /// @notice Get provider info by address
-    /// @dev A removed provider keeps its address mapping, so this returns its inactive record; the
-    ///      struct is empty only for an address that was never registered. Check `info.isActive`.
+    /// @dev Removal keeps the address mapping, so this can return an inactive provider.
+    ///      Check `info.isActive`.
     /// @param providerAddress The address of the service provider
-    /// @return info The provider information (empty struct only if the address was never registered)
+    /// @return info The provider information (empty struct if the address has no mapping)
     function getProviderByAddress(address providerAddress) external view returns (ServiceProviderInfoView memory info) {
         uint256 providerId = addressToProviderId[providerAddress];
         if (providerId == 0) {
@@ -726,11 +726,10 @@ contract ServiceProviderRegistry is
     }
 
     /// @notice Get provider ID by address
-    /// @dev A removed provider keeps its address mapping, so this still returns its ID; it is 0 only
-    ///      for an address that was never registered. A non-zero ID does not imply the provider is
-    ///      active — check `isProviderActive` or `isRegisteredProvider`.
+    /// @dev Removal keeps the address mapping, so a non-zero ID can belong to an inactive provider.
+    ///      Check `isProviderActive` or `isRegisteredProvider`.
     /// @param providerAddress The address of the service provider
-    /// @return providerId The provider ID (0 only if the address was never registered)
+    /// @return providerId The provider ID (0 if the address has no mapping)
     function getProviderIdByAddress(address providerAddress) external view returns (uint256) {
         return addressToProviderId[providerAddress];
     }
