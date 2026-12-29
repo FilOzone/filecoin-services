@@ -18,6 +18,7 @@ import {LibSignatureVerification} from "../../src/lib/LibSignatureVerification.s
 import {FilecoinWarmStorageServiceStateLibrary} from "../../src/lib/FilecoinWarmStorageServiceStateLibrary.sol";
 import {CDNPaymentRailsToppedUp} from "../../src/lib/LibRails.sol";
 import {FilecoinPayV1} from "@fws-payments/FilecoinPayV1.sol";
+import {Errors as PaymentsErrors} from "@fws-payments/Errors.sol";
 import {MockERC20} from "../mocks/SharedMocks.sol";
 import {Errors} from "../../src/Errors.sol";
 import {
@@ -3099,7 +3100,7 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
         DataSetInfoView memory info = pdpServiceWithPayments.getDataSet(dataSetId);
         assertEq(info.payee, newPayee, "data set payee should be the registry payee");
         assertTrue(info.pdpRailId != before.pdpRailId, "PDP rail should be replaced");
-        assertEq(pdpServiceWithPayments.railToDataSet(before.pdpRailId), 0, "old PDP rail mapping should be cleared");
+        assertEq(pdpServiceWithPayments.railToDataSet(before.pdpRailId), dataSetId, "old PDP rail should stay mapped");
         assertEq(pdpServiceWithPayments.railToDataSet(info.pdpRailId), dataSetId, "new PDP rail should be mapped");
 
         FilecoinPayV1.RailView memory newPdp = payments.getRail(info.pdpRailId);
@@ -3163,6 +3164,104 @@ contract FWSSDataSetModuleTest is FilecoinWarmStorageServiceFixture {
             cacheMissLockupBefore - cacheMissAmount,
             "cache-miss settlement should draw down its lockup"
         );
+    }
+
+    /// @dev Creates a data set for `sp1` that proved `provenPeriods` full periods and settled none of them,
+    ///      and stops `openEpochs` into the next period.
+    function _createDataSetWithUnsettledProofs(uint256 provenPeriods, uint256 openEpochs)
+        internal
+        returns (uint256 dataSetId, uint256 leafCount, uint256 openPeriodStart)
+    {
+        (uint64 maxProvingPeriod,,,) = pdpServiceWithPayments.getPDPConfig();
+        (string[] memory metadataKeys, string[] memory metadataValues) = _getSingleMetadataKV("label", "retarget");
+        dataSetId = createDataSetForClient(sp1, client, metadataKeys, metadataValues);
+        _addPiece(dataSetId, 0, "piece");
+        leafCount = Cids.leafCount(0, 35);
+
+        openPeriodStart = vm.getBlockNumber();
+        _nextProvingPeriod(dataSetId, openPeriodStart + maxProvingPeriod, leafCount);
+        for (uint256 i = 0; i < provenPeriods; i++) {
+            openPeriodStart += maxProvingPeriod;
+            vm.roll(openPeriodStart);
+            _provePossession(dataSetId, leafCount);
+            vm.roll(openPeriodStart + 1);
+            _nextProvingPeriod(dataSetId, openPeriodStart + maxProvingPeriod, leafCount);
+        }
+        vm.roll(openPeriodStart + openEpochs);
+    }
+
+    function _provePossession(uint256 dataSetId, uint256 leafCount) internal {
+        vm.prank(address(mockPDPVerifier));
+        FWSSProvingModule(address(pdpServiceWithPayments))
+            .possessionProven(dataSetId, leafCount, 1, CHALLENGES_PER_PROOF);
+    }
+
+    function _retargetTo(uint256 dataSetId, address newPayee) internal {
+        serviceProviderRegistry.changePayee(pdpServiceWithPayments.getDataSet(dataSetId).providerId, newPayee);
+        vm.prank(sp1);
+        pdpServiceWithPayments.retargetDataSetPayee(dataSetId);
+    }
+
+    function _payFunds(address owner) internal view returns (uint256 funds) {
+        (funds,,,) = payments.accounts(mockUSDFC, owner);
+    }
+
+    function testRetargetDataSetPayee_paysUnsettledProvenEpochs() public {
+        (uint64 maxProvingPeriod,,,) = pdpServiceWithPayments.getPDPConfig();
+        (uint256 dataSetId,,) = _createDataSetWithUnsettledProofs(3, 100);
+        DataSetInfoView memory before = pdpServiceWithPayments.getDataSet(dataSetId);
+        uint256 earned = payments.getRail(before.pdpRailId).paymentRate * 3 * maxProvingPeriod;
+        uint256 fundsBefore = _payFunds(sp1);
+
+        _retargetTo(dataSetId, address(0xbeef));
+
+        _assertPdpRailRetargeted(dataSetId, before, address(0xbeef));
+        assertEq(_payFunds(sp1) - fundsBefore, earned - _networkFee(earned), "old payee should be paid at retarget");
+        assertEq(_payFunds(address(0xbeef)), 0, "new payee should not be paid for earlier epochs");
+    }
+
+    function testRetargetDataSetPayee_openPeriodSplitsBetweenPayees() public {
+        (uint64 maxProvingPeriod,,,) = pdpServiceWithPayments.getPDPConfig();
+        uint256 openEpochs = 1000;
+        (uint256 dataSetId, uint256 leafCount, uint256 openPeriodStart) =
+            _createDataSetWithUnsettledProofs(1, openEpochs);
+        uint256 oldRailId = pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId;
+        uint256 rate = payments.getRail(oldRailId).paymentRate;
+
+        // Nothing can settle until the open period resolves, and that must not block the retarget.
+        payments.settleRail(oldRailId, openPeriodStart);
+        vm.expectPartialRevert(PaymentsErrors.NoProgressInSettlement.selector);
+        payments.settleRail(oldRailId, block.number);
+        _retargetTo(dataSetId, address(0xbeef));
+
+        uint256 deadline = openPeriodStart + maxProvingPeriod;
+        vm.roll(deadline);
+        _provePossession(dataSetId, leafCount);
+
+        uint256 oldPayeeFunds = _payFunds(sp1);
+        payments.settleRail(oldRailId, deadline);
+        uint256 oldShare = rate * openEpochs;
+        assertEq(_payFunds(sp1) - oldPayeeFunds, oldShare - _networkFee(oldShare), "old payee share");
+
+        payments.settleRail(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, deadline);
+        uint256 newShare = rate * (maxProvingPeriod - openEpochs);
+        assertEq(_payFunds(address(0xbeef)), newShare - _networkFee(newShare), "new payee share");
+    }
+
+    function testRetargetDataSetPayee_faultedOpenPeriodPaysNobody() public {
+        (uint64 maxProvingPeriod,,,) = pdpServiceWithPayments.getPDPConfig();
+        (uint256 dataSetId,, uint256 openPeriodStart) = _createDataSetWithUnsettledProofs(1, 1000);
+        uint256 oldRailId = pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId;
+        _retargetTo(dataSetId, address(0xbeef));
+
+        uint256 deadline = openPeriodStart + maxProvingPeriod;
+        vm.roll(deadline + 1);
+        uint256 oldPayeeFunds = _payFunds(sp1);
+        payments.settleRail(oldRailId, deadline);
+        payments.settleRail(pdpServiceWithPayments.getDataSet(dataSetId).pdpRailId, deadline);
+
+        assertEq(_payFunds(sp1), oldPayeeFunds, "old payee should not be paid without a proof");
+        assertEq(_payFunds(address(0xbeef)), 0, "new payee should not be paid without a proof");
     }
 
     function testRetargetDataSetPayee_liveCacheMissRail() public {

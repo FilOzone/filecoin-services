@@ -304,10 +304,10 @@ library LibRails {
     }
 
     /// @notice Zero the old PDP and cache-miss rails and open replacements paying `newPayee`.
-    /// @dev Does not terminate rails. Leaves CDN rails unchanged. Caller must already have
-    ///      established that the data set is live (`pdpEndEpoch == 0`) and that `newPayee` differs
-    ///      from the snapshotted payee. Reverts if the payer cannot settle lockup through the
-    ///      current epoch (Pay's rate-change rule).
+    /// @dev Settles the old PDP rail as far as it can first. Does not terminate rails. Leaves CDN rails
+    ///      unchanged. Caller must already have established that the data set is live
+    ///      (`pdpEndEpoch == 0`) and that `newPayee` differs from the snapshotted payee. Reverts if
+    ///      the payer cannot settle lockup through the current epoch (Pay's rate-change rule).
     /// @return newPdpRailId Replacement PDP rail paying `newPayee`
     /// @return newCacheMissRailId Replacement cache-miss rail, or 0 when the data set has none
     function retargetRails(
@@ -320,6 +320,10 @@ library LibRails {
     ) internal returns (uint256 newPdpRailId, uint256 newCacheMissRailId) {
         FilecoinPayV1.RailView memory oldPdp = payments.getRail(oldPdpRailId);
         require(oldPdp.endEpoch == 0, Errors.DataSetPaymentAlreadyTerminated(dataSetId));
+
+        // Pay the old payee what is already proven. An open proving period must not block the move, and
+        // whatever stays unsettled is still payable because the old rail keeps its data set mapping.
+        try payments.settleRail(oldPdpRailId, block.number) {} catch {}
 
         address oldPayee = oldPdp.to;
         newPdpRailId = _retargetRail(payments, oldPdpRailId, oldPdp, newPayee, lifecycleReserveBalance);

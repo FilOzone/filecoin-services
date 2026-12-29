@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ### Fixed
 
+- `retargetDataSetPayee` no longer drops the old payee's proven but unsettled epochs ([#710](https://github.com/FilOzone/filecoin-services/pull/710)).
+  It settles the old PDP rail before replacing it, and the old rail keeps its `railToDataSet` entry, so the epochs of a proving period still open at the retarget can be settled to the old payee once the period resolves and until the data set is deleted.
 - `LibSignatureVerification.recoverSigner` reverts with `SignatureRecoveryFailed()` when a signature recovers to the zero address, so FWSS never looks up `address(0)` as a session key. `ServiceProviderRegistry` already rejected this case.
 - `ExampleSponsoredDataSetFactory.initDataSet` reverts with `ZeroCurator()` for a zero curator, which had left the clone open to a second `initialize` and logged in `address(0)` as a session key. The factory's implementation contract can no longer be initialized, so it cannot be used as a migration successor.
 
